@@ -36,11 +36,18 @@ public final class ModEntities {
 					.sized(0.6f, 1.99f).clientTrackingRange(10).noSummon()
 					.build(ResourceKey.create(Registries.ENTITY_TYPE, VadimNaTrone.id("rocket_skeleton"))));
 
+	/** Комната 4 (7д): Разлучник / Скинволкер (маскировка под игрока → 4 паучьи ноги). */
+	public static final EntityType<SkinwalkerEntity> SKINWALKER = Registry.register(BuiltInRegistries.ENTITY_TYPE, VadimNaTrone.id("skinwalker"),
+			EntityType.Builder.<SkinwalkerEntity>of(SkinwalkerEntity::new, MobCategory.MONSTER)
+					.sized(0.8f, 2.3f).clientTrackingRange(16).noSummon().fireImmune()
+					.build(ResourceKey.create(Registries.ENTITY_TYPE, VadimNaTrone.id("skinwalker"))));
+
 	private ModEntities() {}
 
 	public static void init() {
 		FabricDefaultAttributeRegistry.register(BARMAN, BarmanEntity.attributes());
 		FabricDefaultAttributeRegistry.register(GOVNOZAVR, GovnozavrEntity.attributes());
 		FabricDefaultAttributeRegistry.register(ROCKET_SKELETON, net.minecraft.world.entity.monster.skeleton.AbstractSkeleton.createAttributes());
+		FabricDefaultAttributeRegistry.register(SKINWALKER, SkinwalkerEntity.attributes());
 	}
 }

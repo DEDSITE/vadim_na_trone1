@@ -18,10 +18,12 @@ public abstract class GameRendererMixin {
 		HorrorPost.render(deltaTracker.getGameTimeDeltaTicks());
 	}
 
-	/** Катсцена с новостями: постоянный угол обзора, чтобы кадр с телеком был у всех одинаковый. */
+	/** Катсцена с новостями и зум камеры оператора в комнате 4. */
 	@com.llamalad7.mixinextras.injector.ModifyReturnValue(method = "getFov", at = @At("RETURN"))
 	private float vadim$newsFov(float fov, net.minecraft.client.Camera camera, float partialTick, boolean useFovSetting) {
-		return useFovSetting && ru.vadim.client.news.ClientNews.active() ? 60f : fov;
+		if (useFovSetting && ru.vadim.client.news.ClientNews.active()) return 60f;
+		if (useFovSetting && ru.vadim.client.room.Room4CameraClient.nightActive()) return fov * ru.vadim.client.room.Room4CameraClient.fovScale();
+		return fov;
 	}
 
 	/** Камера видеонаблюдения в цеху: её кадр рисуем до основного (в свою текстуру). */
@@ -30,11 +32,12 @@ public abstract class GameRendererMixin {
 		ru.vadim.client.zavod.CctvFeed.render(deltaTracker);
 	}
 
-	/** Финал завода: качание в газу, падение на бок, подъём с пола. */
+	/** Финал завода: качание в газу, падение на бок, подъём с пола + тряска лифта комнаты 4. */
 	@Inject(method = "bobHurt", at = @At("HEAD"))
 	private void vadim$finalPose(com.mojang.blaze3d.vertex.PoseStack pose, float partial, CallbackInfo ci) {
 		ru.vadim.client.zavod.ZavodFinalClient.applyPose(pose, partial);
 		ru.vadim.client.room.Room1Client.applyPose(pose, partial);
+		ru.vadim.client.room.Room4Client.applyPose(pose, partial);
 	}
 
 	/** Рука в первом лице рисуется в другой системе координат — гасим для неё фонари. */

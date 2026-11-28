@@ -197,16 +197,82 @@ public final class HubCommands {
 					var b = Room4Power.box(l, com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(c, "sector") - 1);
 					if (b != null) p.teleportTo(l, b.getX() + 0.5, Room4.FLOOR + 1, b.getZ() + 0.5, java.util.Set.of(), 0f, 0f, true);
 					return 1;
-				}))).then(Commands.literal("resetpower").executes(c -> {
+				}))).then(Commands.literal("phone").then(Commands.argument("sector", com.mojang.brigadier.arguments.IntegerArgumentType.integer(1, 3)).executes(c -> {
+					var p = c.getSource().getPlayerOrException();
+					var l = Places.rooms(c.getSource().getServer());
+					var ph = Room4Signal.phone(l, com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(c, "sector") - 1);
+					if (ph != null) p.teleportTo(l, ph.getX() + 0.5, Room4.FLOOR + 1, ph.getZ() + 0.5, java.util.Set.of(), 0f, 0f, true);
+					return 1;
+				}))).then(Commands.literal("locator").executes(c -> {
+					Room4Signal.giveLocator(c.getSource().getPlayerOrException());
+					return 1;
+				})).then(Commands.literal("code").executes(c -> {
+					String code = Room4Signal.codeString(c.getSource().getServer());
+					c.getSource().sendSuccess(() -> Component.literal("Код выхода комнаты 4: " + code), false);
+					return 1;
+				})).then(Commands.literal("camera").executes(c -> {
+					Room4Operator.giveCamera(c.getSource().getPlayerOrException());
+					return 1;
+				})).then(Commands.literal("outlet").then(Commands.argument("sector", com.mojang.brigadier.arguments.IntegerArgumentType.integer(1, 3)).executes(c -> {
+					var p = c.getSource().getPlayerOrException();
+					var l = Places.rooms(c.getSource().getServer());
+					var o = Room4Operator.outlet(l, com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(c, "sector") - 1);
+					if (o != null) p.teleportTo(l, o.getX() + 0.5, Room4.FLOOR + 1, o.getZ() + 0.5, java.util.Set.of(), 0f, 0f, true);
+					return 1;
+				}))).then(Commands.literal("mark").executes(c -> {
+					var p = c.getSource().getPlayerOrException();
+					var l = Places.rooms(c.getSource().getServer());
+					var m = Room4Operator.nextMark(l);
+					if (m != null) p.teleportTo(l, m.x, m.y, m.z, java.util.Set.of(), p.getYRot(), 0f, true);
+					return 1;
+				})).then(Commands.literal("find").executes(c -> {
+					Room4Operator.revealExit(Places.rooms(c.getSource().getServer()));
+					return 1;
+				})).then(Commands.literal("battery").executes(c -> {
+					Room4Operator.fullBattery(c.getSource().getServer());
+					c.getSource().sendSuccess(() -> Component.literal("Батарея камеры: 100%"), false);
+					return 1;
+				})).then(Commands.literal("resetpower").executes(c -> {
 					Room4Power.resetAll(Places.rooms(c.getSource().getServer()));
-					c.getSource().sendSuccess(() -> Component.literal("Комната 4: ток, предохранители и роли сброшены"), true);
+					c.getSource().sendSuccess(() -> Component.literal("Комната 4: ток, предохранители, телефоны, код, оператор и роли сброшены"), true);
+					return 1;
+				})).then(Commands.literal("split").executes(c -> {
+					var p = c.getSource().getPlayerOrException();
+					Room4Final.debugSpawnNear(Places.rooms(c.getSource().getServer()), p, true);
+					c.getSource().sendSuccess(() -> Component.literal("Разлучник (Скинволкер) заспавнен прямо перед тобой (охота)"), true);
+					return 1;
+				})).then(Commands.literal("sw").executes(c -> {
+					var p = c.getSource().getPlayerOrException();
+					Room4Final.debugSpawnNear(Places.rooms(c.getSource().getServer()), p, false);
+					c.getSource().sendSuccess(() -> Component.literal("Скинволкер заспавнен прямо перед тобой (фаза 1 — маскировка)"), true);
+					return 1;
+				}).then(Commands.literal("chase").executes(c -> {
+					var p = c.getSource().getPlayerOrException();
+					Room4Final.debugSpawnNear(Places.rooms(c.getSource().getServer()), p, true);
+					c.getSource().sendSuccess(() -> Component.literal("Скинволкер заспавнен прямо перед тобой (фаза 2 — погоня)"), true);
+					return 1;
+				}))).then(Commands.literal("knife").executes(c -> {
+					Room4Final.debugKnife(c.getSource().getPlayerOrException());
+					return 1;
+				})).then(Commands.literal("revive").executes(c -> {
+					Room4Final.debugResetRevive(Places.rooms(c.getSource().getServer()));
+					c.getSource().sendSuccess(() -> Component.literal("Возрождалки (головы тиммейтов) обновлены"), true);
+					return 1;
+				})).then(Commands.literal("win").executes(c -> {
+					Room4Final.debugWin(Places.rooms(c.getSource().getServer()));
+					return 1;
+				})).then(Commands.literal("resetfinal").executes(c -> {
+					Room4Final.resetAll(Places.rooms(c.getSource().getServer()));
+					c.getSource().sendSuccess(() -> Component.literal("Комната 4 (7д): победа, нож, возрождалки и скинволкер сброшены"), true);
 					return 1;
 				})).then(Commands.literal("map").executes(c -> {
 					String r = Room4.dumpMap(Places.rooms(c.getSource().getServer()));
 					c.getSource().sendSuccess(() -> Component.literal(r), false);
 					return 1;
 				})).then(Commands.literal("info").executes(c -> {
-					String info = Room4.debug(c.getSource().getServer()) + "\n" + Room4Power.debug(c.getSource().getServer());
+					String info = Room4.debug(c.getSource().getServer()) + "\n" + Room4Power.debug(c.getSource().getServer())
+							+ "\n" + Room4Signal.debug(c.getSource().getServer()) + "\n" + Room4Operator.debug(c.getSource().getServer())
+							+ "\n" + Room4Final.debug(c.getSource().getServer());
 					c.getSource().sendSuccess(() -> Component.literal(info), false);
 					return 1;
 				})))

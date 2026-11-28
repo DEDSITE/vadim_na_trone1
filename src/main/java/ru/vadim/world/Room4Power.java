@@ -185,11 +185,10 @@ public final class Room4Power {
 			return InteractionResult.SUCCESS;
 		});
 		ServerPlayNetworking.registerGlobalReceiver(HubPayloads.Room4PanelAct.TYPE, (p, ctx) -> ctx.server().execute(() -> panelAct(ctx.player(), p)));
-		// смерть в бэкрумсе — пока (до 7д) просто встаёт на своём спавне
+		// смерть в бэкрумсе — обработка в Room4Final (наблюдатель + возрождалка-голова / полный сброс при смерти всех)
 		ServerLivingEntityEvents.ALLOW_DEATH.register((e, src, amt) -> {
 			if (!(e instanceof ServerPlayer p) || !in(p)) return true;
-			p.setHealth(p.getMaxHealth());
-			Room4.place((ServerLevel) p.level(), p);
+			Room4Final.onDeath(p);
 			return false;
 		});
 	}
@@ -211,6 +210,8 @@ public final class Room4Power {
 			st.roles.put(id, role);
 			st.setDirty();
 		}
+		Room4Signal.onRole(p, role);
+		Room4Operator.onRole(p, role);
 		timed(p, role == ELECTRIC ? H_ROLE_E : role == SIGNAL ? H_ROLE_S : H_ROLE_O, 200);
 	}
 
@@ -223,6 +224,8 @@ public final class Room4Power {
 		PState st = state(p.level().getServer());
 		st.roles.put(p.getUUID().toString(), role);
 		st.setDirty();
+		Room4Signal.onRole(p, role);
+		Room4Operator.onRole(p, role);
 		timed(p, role == ELECTRIC ? H_ROLE_E : role == SIGNAL ? H_ROLE_S : H_ROLE_O, 200);
 	}
 
@@ -355,10 +358,13 @@ public final class Room4Power {
 
 	private static void setSectorLamps(ServerLevel l, int s, boolean lit) {
 		Room4.Layout lay = Room4.layout(l);
+		int[] sp = Room4.SPAWN_CELLS[s];
 		for (int k = 0; k < lay.lamps.size(); k++) {
 			if (lay.lampSector.get(k) != s) continue;
 			BlockPos p = lay.lamps.get(k);
 			if (lay.broken.contains(p)) continue;
+			// На стартовой клетке сектора свет всегда остаётся включённым (даже при блэкауте/КЗ)
+			if (!lit && (p.getX() - Room4.X0) / Room4.CELL == sp[0] && (p.getZ() - Room4.Z0) / Room4.CELL == sp[1]) continue;
 			BlockState b = l.getBlockState(p);
 			if (b.is(Room4Blocks.LAMP) && b.getValue(Room4Blocks.Lamp.LIT) != lit) l.setBlock(p, b.setValue(Room4Blocks.Lamp.LIT, lit), Block.UPDATE_CLIENTS);
 		}
@@ -451,6 +457,7 @@ public final class Room4Power {
 	// ======================================================================= улыбаки
 
 	private static boolean darkForSmiler(ServerLevel l, ServerPlayer p) {
+		for (int s = 0; s < 3; s++) if (p.distanceToSqr(Room4.spawn(s)) < 5.5 * 5.5) return false;
 		BlockPos eye = BlockPos.containing(p.getEyePosition());
 		if (l.getBrightness(LightLayer.BLOCK, eye) > 4) return false;
 		int s = sectorOf(p);
@@ -562,6 +569,12 @@ public final class Room4Power {
 				for (int k = 0; k < fuses.length && h == 0; k++) if (!st.picked.contains(k) && p.distanceToSqr(fuses[k]) < 2.5 * 2.5) h = H_FUSE;
 				for (int s = 0; s < 3 && h == 0; s++) if (boxes[s] != null && st.powered.get(s) == 0 && p.distanceToSqr(Vec3.atCenterOf(boxes[s])) < 3.2 * 3.2) h = H_BOX;
 			}
+			else if (role(p) == SIGNAL) h = Room4Signal.nearHint(l, p);
+			else if (role(p) == OPERATOR) {
+				int oh = Room4Operator.nearHint(l, p);
+				if (oh < 0) continue;
+				h = oh;
+			}
 			Integer last = lastHint.get(p.getUUID());
 			if (last != null && last == h && now % 40 != 0) continue;
 			lastHint.put(p.getUUID(), h);
@@ -591,6 +604,8 @@ public final class Room4Power {
 		for (Entity[] es : fuseEnt.values()) for (Entity e : es) if (e != null) { live.remove(e); e.discard(); }
 		fuseEnt.clear();
 		placeBoxes(l);
+		Room4Signal.resetAll(l);
+		Room4Operator.resetAll(l);
 		for (int s = 0; s < 3; s++) setSectorLamps(l, s, true);
 	}
 

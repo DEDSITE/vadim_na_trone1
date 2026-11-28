@@ -41,6 +41,12 @@ public class VadimNaTrone implements ModInitializer {
 		PayloadTypeRegistry.playS2C().register(HubPayloads.Room4Panel.TYPE, HubPayloads.Room4Panel.CODEC);
 		PayloadTypeRegistry.playS2C().register(HubPayloads.Room4Fx.TYPE, HubPayloads.Room4Fx.CODEC);
 		PayloadTypeRegistry.playC2S().register(HubPayloads.Room4PanelAct.TYPE, HubPayloads.Room4PanelAct.CODEC);
+		PayloadTypeRegistry.playS2C().register(HubPayloads.Room4Digit.TYPE, HubPayloads.Room4Digit.CODEC);
+		PayloadTypeRegistry.playS2C().register(HubPayloads.Room4Keypad.TYPE, HubPayloads.Room4Keypad.CODEC);
+		PayloadTypeRegistry.playC2S().register(HubPayloads.Room4KeypadAct.TYPE, HubPayloads.Room4KeypadAct.CODEC);
+		PayloadTypeRegistry.playC2S().register(HubPayloads.Room4CamState.TYPE, HubPayloads.Room4CamState.CODEC);
+		PayloadTypeRegistry.playS2C().register(HubPayloads.Room4Battery.TYPE, HubPayloads.Room4Battery.CODEC);
+		PayloadTypeRegistry.playS2C().register(HubPayloads.Room4FinalState.TYPE, HubPayloads.Room4FinalState.CODEC);
 		PayloadTypeRegistry.playC2S().register(HubPayloads.Room1Skip.TYPE, HubPayloads.Room1Skip.CODEC);
 		PayloadTypeRegistry.playS2C().register(HubPayloads.Room2State.TYPE, HubPayloads.Room2State.CODEC);
 		PayloadTypeRegistry.playS2C().register(HubPayloads.Room3State.TYPE, HubPayloads.Room3State.CODEC);
@@ -62,6 +68,9 @@ public class VadimNaTrone implements ModInitializer {
 		ru.vadim.world.Room3.register();
 		ru.vadim.world.Room4.register();
 		ru.vadim.world.Room4Power.register();
+		ru.vadim.world.Room4Signal.register();
+		ru.vadim.world.Room4Operator.register();
+		ru.vadim.world.Room4Final.register();
 		HubCommands.register();
 		LOG.info("Вадим сел на трон. Хочешь сыграть в игру?");
 	}

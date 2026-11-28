@@ -91,6 +91,13 @@ public final class ModSounds {
 	public static final SoundEvent ROOM4_SW_RELEASE = register("room4_sw_release");
 	public static final SoundEvent ROOM4_SW_STEP = register("room4_sw_step");
 	public static final SoundEvent ROOM4_CARPET = register("room4_carpet");
+	/** Комната 4 (7в — связист): звонок телефона (моно, только связисту), писк локатора (только связисту) и 10 цифр Вадима. */
+	public static final SoundEvent ROOM4_PHONE_RING = register("room4_phone_ring");
+	public static final SoundEvent ROOM4_LOCATOR_BEEP = register("room4_locator_beep");
+	public static final SoundEvent[] ROOM4_VOICE = new SoundEvent[10];
+	static {
+		for (int i = 0; i < 10; i++) ROOM4_VOICE[i] = register("room4_voice_" + i);
+	}
 
 	private ModSounds() {}
 

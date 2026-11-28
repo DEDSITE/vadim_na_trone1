@@ -33,19 +33,19 @@ public abstract class LightTextureMixin {
 		return brightness;
 	}
 
-	/** Комната 3: светло везде без источников света — как «ночное зрение» без эффекта. */
+	/** Комната 3 и ночной режим камеры оператора в комнате 4: ночное зрение без иконки эффекта. */
 	@com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation(method = "updateLightTexture",
 			at = @At(value = "INVOKE", target = "Lnet/minecraft/client/player/LocalPlayer;hasEffect(Lnet/minecraft/core/Holder;)Z"))
 	private boolean vadim$room3Bright(net.minecraft.client.player.LocalPlayer p, net.minecraft.core.Holder<net.minecraft.world.effect.MobEffect> eff,
 			com.llamalad7.mixinextras.injector.wrapoperation.Operation<Boolean> op) {
-		if (ClientZone.room3() && eff.equals(net.minecraft.world.effect.MobEffects.NIGHT_VISION)) return true;
+		if ((ClientZone.room3() || ru.vadim.client.room.Room4CameraClient.nightActive()) && eff.equals(net.minecraft.world.effect.MobEffects.NIGHT_VISION)) return true;
 		return op.call(p, eff);
 	}
 
 	@com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation(method = "updateLightTexture",
 			at = @At(value = "INVOKE", target = "Lnet/minecraft/client/renderer/GameRenderer;getNightVisionScale(Lnet/minecraft/world/entity/LivingEntity;F)F"))
 	private float vadim$room3Scale(net.minecraft.world.entity.LivingEntity e, float pt, com.llamalad7.mixinextras.injector.wrapoperation.Operation<Float> op) {
-		if (ClientZone.room3() && !e.hasEffect(net.minecraft.world.effect.MobEffects.NIGHT_VISION)) return 1f;
+		if ((ClientZone.room3() || ru.vadim.client.room.Room4CameraClient.nightActive()) && !e.hasEffect(net.minecraft.world.effect.MobEffects.NIGHT_VISION)) return 1f;
 		return op.call(e, pt);
 	}
 

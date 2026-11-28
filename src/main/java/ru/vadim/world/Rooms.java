@@ -30,7 +30,7 @@ import java.util.Set;
  * комната 3 «Мини-мир» (Room3.build) и заглушка комнаты 4. Сюда попадают после газа на заводе (ZavodFinal) и при перезаходе после него.
  */
 public final class Rooms {
-	public static final int VERSION = 14;   // 14: бэкрумс — щитки (7б)
+	public static final int VERSION = 17;   // 17: бэкрумс — финал 7д и заглушка «КОМНАТА 5»
 	public static final String TAG = "vadim_rooms";
 
 	private Rooms() {}
@@ -172,6 +172,11 @@ public final class Rooms {
 		if (!p.isCreative()) p.setGameMode(GameType.ADVENTURE);
 		if (p.isPassenger()) p.stopRiding();
 		var server = p.level().getServer();
+		if (Room4Final.won(server)) {
+			p.teleportTo(l, Room4.ROOM5_SPAWN.x, Room4.ROOM5_SPAWN.y, Room4.ROOM5_SPAWN.z, Set.of(), 180f, 0f, true);
+			p.fallDistance = 0;
+			return;
+		}
 		if (Room3.won(server)) { Room4.place(l, p); return; }   // комната 3 пройдена — в бэкрумс, в свой сектор
 		boolean won = Room1.won(server);
 		// куда: заглушка комнаты 3 (комната 2 пройдена) → студия (плита уже упала) → у выхода из комнаты 1 → на стул

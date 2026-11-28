@@ -103,7 +103,13 @@ public final class Hub {
 			// в комнатах ничего не трогаем руками (двери открывает игра, кровать — операционный стол)
 			// (в комнате 3 можно сажать саженцы и растить их костной мукой — Room3.useBlock)
 			// щиток бэкрумса (комната 4) — его обрабатывает Room4Power
-			if (level.dimension() == Places.ROOMS && level.getBlockState(hit.getBlockPos()).is(ru.vadim.block.Room4Blocks.FUSEBOX)) return InteractionResult.PASS;
+			if (level.dimension() == Places.ROOMS) {
+				if (Room4Final.isReviveHead(player.getItemInHand(hand))) return InteractionResult.PASS;
+				var bs = level.getBlockState(hit.getBlockPos());
+				if (bs.is(ru.vadim.block.Room4Blocks.FUSEBOX) || bs.is(ru.vadim.block.Room4Blocks.PHONE)
+						|| bs.is(ru.vadim.block.Room4Blocks.KEYPAD) || bs.is(ru.vadim.block.Room4Blocks.OUTLET))
+					return InteractionResult.PASS;
+			}
 			if (level.dimension() == Places.ROOMS && !player.isCreative()) return Room3.useBlock(player, level, hand, hit);
 			if (level.dimension() != Places.HUB || player.isCreative()) return InteractionResult.PASS;
 			BlockState s = level.getBlockState(hit.getBlockPos());

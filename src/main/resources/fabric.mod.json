@@ -9,7 +9,8 @@
 	"environment": "*",
 	"entrypoints": {
 		"main": ["ru.vadim.VadimNaTrone"],
-		"client": ["ru.vadim.client.VadimNaTroneClient"]
+		"client": ["ru.vadim.client.VadimNaTroneClient"],
+		"voicechat": ["ru.vadim.voice.VadimVoicePlugin"]
 	},
 	"mixins": [
 		"vadim_na_trone.mixins.json",

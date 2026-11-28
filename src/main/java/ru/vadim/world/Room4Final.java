@@ -1,0 +1,780 @@
+package ru.vadim.world;
+
+import com.mojang.serialization.Codec;
+import com.mojang.serialization.codecs.RecordCodecBuilder;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerEntityEvents;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
+import net.fabricmc.fabric.api.event.player.AttackEntityCallback;
+import net.fabricmc.fabric.api.event.player.UseBlockCallback;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
+import net.minecraft.ChatFormatting;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.protocol.game.ClientboundSoundPacket;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.sounds.SoundSource;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.InteractionResult;
+import net.minecraft.world.entity.EntitySpawnReason;
+import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.item.component.CustomData;
+import net.minecraft.world.item.component.ResolvableProfile;
+import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.saveddata.SavedData;
+import net.minecraft.world.level.saveddata.SavedDataType;
+import net.minecraft.world.phys.HitResult;
+import net.minecraft.world.phys.Vec3;
+import ru.vadim.entity.ModEntities;
+import ru.vadim.entity.SkinwalkerEntity;
+import ru.vadim.item.ModItems;
+import ru.vadim.net.HubPayloads;
+import ru.vadim.sound.ModSounds;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Random;
+import java.util.Set;
+import java.util.UUID;
+
+/**
+ * Комната 4 «Бэкрумс», подэтап 7д:
+ *  1. Разлучник (Скинволкер): бродит по всему лабиринту со скином игрока (случайная встреча <= 30 бл.)
+ *     + основной триггер: двое ближе 20 бл. без стены 10 с подряд → VHS сбоит, появляется и гонится на паучьих ногах.
+ *  2. Смерть и возрождалки: у каждого живого по 2 головы тиммейтов («Возрождалка (Имя)», выкинуть нельзя);
+ *     ставится на землю ПКМ → возрождает 1 раз на первом старте, головы пропадают у всех.
+ *     Если умерли все — полный сброс прогресса комнаты 4 + перемешивание ролей.
+ *  3. Невидимый нож: одному случайному при входе эмблема варианта A, другие нож не видят (HideKnifeMixin), едет до финала.
+ *  4. Лифт с призраками: зашёл после кода → наблюдатель в периметре (голос 10 бл. в VadimVoicePlugin);
+ *     все в лифте → возврат в тела, двери закрываются, поездка (тряска + скрип) → заглушка «КОМНАТА 5».
+ */
+public final class Room4Final {
+	public static final int H_REVIVE_ALIVE = 93, H_REVIVE_DONE = 94, H_LIFT_GHOST = 95, H_WIPE = 96;
+	private static final String REVIVE_ID_KEY = "vadim_revive_id";
+	private static final String REVIVE_NAME_KEY = "vadim_revive_name";
+	private static final int SPLIT_TICKS = 200;       // 10 секунд вместе без стены
+	private static final int LIFT_RIDE_TICKS = 95;    // ~4.75 с поездки лифта вверх
+	private static final int LIFT_FADE_TICK = 65;
+
+	private static SkinwalkerEntity activeSw;
+	private static long nextSwSpawn = 0L;
+	private static long splitCooldownUntil = 0L;
+	private static final Map<String, Integer> pairTicks = new HashMap<>();
+
+	private static final Set<UUID> deadPlayers = new HashSet<>();
+	private static final Set<UUID> liftGhosts = new HashSet<>();
+	private static final Set<UUID> pendingKnifePopup = new HashSet<>();
+	private static final Map<UUID, String> pendingBanner = new HashMap<>();
+
+	private static int liftPhase = 0;   // 0 нет, 1 едет (тряска), 2 затемнение
+	private static int liftTick = 0;
+
+	private Room4Final() {}
+
+	// ======================================================================= регистрация
+
+	public static void register() {
+		ServerTickEvents.END_SERVER_TICK.register(Room4Final::tick);
+
+		// Запрещаем выбрасывать нож и головы-возрождалки в измерении комнат
+		ServerEntityEvents.ENTITY_LOAD.register((e, level) -> {
+			if (level.dimension() != Places.ROOMS) return;
+			if (e instanceof ItemEntity ie) {
+				if (ie.getItem().is(ModItems.KNIFE)) {
+					ie.discard();
+					FState st = state(level.getServer());
+					if (!st.knifeOwner.isEmpty()) {
+						try {
+							ServerPlayer own = level.getServer().getPlayerList().getPlayer(UUID.fromString(st.knifeOwner));
+							if (own != null) giveKnifeItem(own);
+						} catch (IllegalArgumentException ignored) {}
+					}
+					return;
+				}
+				if (isReviveHead(ie.getItem())) {
+					ie.discard();
+					return;
+				}
+			}
+			// Удаляем старых скинволкеров из сохранения, если они не наш активный
+			if (e instanceof SkinwalkerEntity sw && sw != activeSw) {
+				sw.discard();
+			}
+		});
+
+		// В комнате 4 с ножом никакого взаимодействия (нельзя бить игроков/сущности)
+		AttackEntityCallback.EVENT.register((player, level, hand, entity, hit) -> {
+			if (level.dimension() == Places.ROOMS && Room4Power.in(player) && player.getItemInHand(hand).is(ModItems.KNIFE)) {
+				return InteractionResult.FAIL;
+			}
+			return InteractionResult.PASS;
+		});
+
+		// Установка головы-возрождалки на землю (ПКМ по любому блоку, работает даже в Adventure mode)
+		UseBlockCallback.EVENT.register((player, level, hand, hit) -> {
+			if (level.dimension() != Places.ROOMS || hand != InteractionHand.MAIN_HAND) return InteractionResult.PASS;
+			ItemStack stack = player.getItemInHand(hand);
+			if (!isReviveHead(stack)) return InteractionResult.PASS;
+			if (!level.isClientSide() && player instanceof ServerPlayer sp) {
+				useReviveHead((ServerLevel) level, sp, stack, hit.getBlockPos());
+			}
+			return InteractionResult.SUCCESS;
+		});
+	}
+
+	public static boolean isReviveHead(ItemStack stack) {
+		if (stack == null || stack.isEmpty() || !stack.is(Items.PLAYER_HEAD)) return false;
+		CustomData cd = stack.get(DataComponents.CUSTOM_DATA);
+		if (cd == null) return false;
+		return !cd.copyTag().getStringOr(REVIVE_ID_KEY, "").isEmpty();
+	}
+
+	public static boolean inSafeExit(double x, double z) {
+		int i = (int) Math.floor((x - Room4.X0) / Room4.CELL);
+		int j = (int) Math.floor((z - Room4.Z0) / Room4.CELL);
+		return Room4.inside(i, j, Room4.MID0, Room4.MID1, Room4.MID0, Room4.MID1);
+	}
+
+	public static boolean isLiftGhost(UUID id) {
+		return liftGhosts.contains(id);
+	}
+
+	public static boolean liftBusy() {
+		return liftPhase > 0;
+	}
+
+	public static boolean won(MinecraftServer server) {
+		return state(server).won;
+	}
+
+	public static void onSkinwalkerVanished(MinecraftServer server) {
+		activeSw = null;
+		nextSwSpawn = server.getTickCount() + 500 + new Random().nextInt(300); // 25–40 с до нового появления
+	}
+
+	// ======================================================================= вход игрока, нож и головы-возрождалки
+
+	public static void onEnter(ServerLevel l, ServerPlayer p) {
+		FState st = state(l.getServer());
+		// Нож: при первом входе выбираем случайного владельца (сохраняем в SavedData)
+		if (st.knifeOwner.isEmpty()) {
+			st.knifeOwner = p.getUUID().toString();
+			st.knifeShown = false;
+			st.setDirty();
+		}
+		if (st.knifeOwner.equals(p.getUUID().toString())) {
+			giveKnifeItem(p);
+			if (!st.knifeShown) {
+				st.knifeShown = true;
+				st.setDirty();
+				pendingKnifePopup.add(p.getUUID());
+			}
+		}
+		if (!st.reviveUsed) {
+			syncReviveHeads(l);
+		}
+	}
+
+	public static void giveKnifeItem(ServerPlayer p) {
+		if (p.getInventory().contains(new ItemStack(ModItems.KNIFE))) return;
+		if (!p.getInventory().add(new ItemStack(ModItems.KNIFE))) p.drop(new ItemStack(ModItems.KNIFE), false);
+	}
+
+	private static ItemStack createReviveHead(ServerPlayer mate) {
+		ItemStack st = new ItemStack(Items.PLAYER_HEAD);
+		st.set(DataComponents.PROFILE, ResolvableProfile.createResolved(mate.getGameProfile()));
+		st.set(DataComponents.CUSTOM_NAME, Component.literal("Возрождалка (" + mate.getName().getString() + ")")
+				.withStyle(s -> s.withItalic(false).withColor(ChatFormatting.GOLD)));
+		CompoundTag tag = new CompoundTag();
+		tag.putString(REVIVE_ID_KEY, mate.getUUID().toString());
+		tag.putString(REVIVE_NAME_KEY, mate.getName().getString());
+		st.set(DataComponents.CUSTOM_DATA, CustomData.of(tag));
+		return st;
+	}
+
+	private static boolean hasReviveHeadFor(ServerPlayer p, UUID mateId) {
+		String want = mateId.toString();
+		for (int i = 0; i < p.getInventory().getContainerSize(); i++) {
+			ItemStack st = p.getInventory().getItem(i);
+			if (!isReviveHead(st)) continue;
+			CustomData cd = st.get(DataComponents.CUSTOM_DATA);
+			if (cd != null && want.equals(cd.copyTag().getStringOr(REVIVE_ID_KEY, ""))) return true;
+		}
+		return false;
+	}
+
+	private static void removeAllReviveHeads(ServerLevel l) {
+		for (ServerPlayer p : l.getServer().getPlayerList().getPlayers()) {
+			for (int i = 0; i < p.getInventory().getContainerSize(); i++) {
+				if (isReviveHead(p.getInventory().getItem(i))) p.getInventory().setItem(i, ItemStack.EMPTY);
+			}
+		}
+	}
+
+	private static void syncReviveHeads(ServerLevel l) {
+		FState st = state(l.getServer());
+		if (st.reviveUsed) {
+			removeAllReviveHeads(l);
+			return;
+		}
+		List<ServerPlayer> all = playersInRoom4(l);
+		for (ServerPlayer p : all) {
+			if (p.isSpectator() || deadPlayers.contains(p.getUUID()) || liftGhosts.contains(p.getUUID())) continue;
+			for (ServerPlayer mate : all) {
+				if (mate.getUUID().equals(p.getUUID())) continue;
+				if (!hasReviveHeadFor(p, mate.getUUID())) {
+					p.getInventory().add(createReviveHead(mate));
+				}
+			}
+		}
+	}
+
+	private static void useReviveHead(ServerLevel l, ServerPlayer user, ItemStack stack, BlockPos placedOn) {
+		if (!Room4Power.in(user) || user.isSpectator()) return;
+		FState st = state(l.getServer());
+		if (st.reviveUsed) {
+			removeAllReviveHeads(l);
+			return;
+		}
+		CustomData cd = stack.get(DataComponents.CUSTOM_DATA);
+		if (cd == null) return;
+		String idStr = cd.copyTag().getStringOr(REVIVE_ID_KEY, "");
+		String name = cd.copyTag().getStringOr(REVIVE_NAME_KEY, "Игрок");
+		UUID targetId;
+		try { targetId = UUID.fromString(idStr); } catch (IllegalArgumentException e) { return; }
+
+		if (!deadPlayers.contains(targetId)) {
+			Room4Power.timed(user, H_REVIVE_ALIVE, 60);
+			return;
+		}
+		ServerPlayer target = l.getServer().getPlayerList().getPlayer(targetId);
+		if (target == null) return;
+
+		// Возрождение (1 раз на всю команду): головы пропадают у ВСЕХ живых!
+		st.reviveUsed = true;
+		st.setDirty();
+		removeAllReviveHeads(l);
+		deadPlayers.remove(targetId);
+
+		int sec = Room4.sectorFor(l.getServer(), target);
+		target.setHealth(target.getMaxHealth());
+		Room4.spawnAt(l, target, sec);
+
+		Vec3 fx = Vec3.atCenterOf(placedOn.above());
+		l.sendParticles(ParticleTypes.TOTEM_OF_UNDYING, fx.x, fx.y, fx.z, 35, 0.4, 0.5, 0.4, 0.15);
+		l.playSound(null, placedOn, SoundEvents.TOTEM_USE, SoundSource.PLAYERS, 0.9f, 1.0f);
+		for (ServerPlayer o : playersInRoom4(l)) {
+			Room4Power.timed(o, H_REVIVE_DONE, 90);
+			pendingBanner.put(o.getUUID(), name + " ВОЗРОЖДЁН");
+		}
+	}
+
+	// ======================================================================= смерть и полный сброс
+
+	/** Вызывается из Room4Power ALLOW_DEATH вместо старой заглушки. */
+	public static void onDeath(ServerPlayer p) {
+		ServerLevel l = (ServerLevel) p.level();
+		p.setHealth(p.getMaxHealth());
+		if (liftPhase > 0) return;
+
+		deadPlayers.add(p.getUUID());
+		liftGhosts.remove(p.getUUID());
+		p.setGameMode(GameType.SPECTATOR);
+
+		// Проверяем, остался ли хоть кто-то живой в комнате 4
+		List<ServerPlayer> all = playersInRoom4(l);
+		int alive = 0;
+		for (ServerPlayer o : all) {
+			if (!deadPlayers.contains(o.getUUID()) && !o.isCreative()) alive++;
+		}
+		if (alive == 0) {
+			fullWipe(l);
+			return;
+		}
+		String msg = p.getName().getString() + " УМЕР";
+		for (ServerPlayer o : all) {
+			if (!o.getUUID().equals(p.getUUID())) {
+				pendingBanner.put(o.getUUID(), msg);
+				o.connection.send(new ClientboundSoundPacket(BuiltInRegistries.SOUND_EVENT.wrapAsHolder(SoundEvents.WITHER_SPAWN),
+						SoundSource.MASTER, o.getX(), o.getEyeY(), o.getZ(), 0.35f, 0.7f, l.getRandom().nextLong()));
+			}
+		}
+	}
+
+	/** Все игроки комнаты 4 умерли: полный сброс прогресса + перемешивание ролей! */
+	public static void fullWipe(ServerLevel l) {
+		MinecraftServer server = l.getServer();
+		if (activeSw != null && !activeSw.isRemoved()) activeSw.discard();
+		activeSw = null;
+		pairTicks.clear();
+		deadPlayers.clear();
+		liftGhosts.clear();
+		liftPhase = 0;
+		liftTick = 0;
+
+		FState st = state(server);
+		st.reviveUsed = false;
+		st.setDirty();
+
+		// Полный сброс щитков, предохранителей, телефонов, кода, оператора и ролей
+		Room4Power.resetAll(l);
+
+		List<ServerPlayer> all = playersInRoom4(l);
+		for (ServerPlayer p : all) {
+			boolean hadKnife = st.knifeOwner.equals(p.getUUID().toString());
+			if (!p.isCreative()) {
+				p.getInventory().clearContent();
+				p.setGameMode(GameType.ADVENTURE);
+			}
+			p.setHealth(p.getMaxHealth());
+			Room4.place(l, p); // назначает перемешанную роль + локатор/камеру + переносит на старт
+			if (hadKnife) giveKnifeItem(p);
+			Room4Power.timed(p, H_WIPE, 110);
+			pendingBanner.put(p.getUUID(), "ВСЕ ПОГИБЛИ · ВСЁ ЗАНОВО");
+		}
+		syncReviveHeads(l);
+	}
+
+	// ======================================================================= основной тик
+
+	private static void tick(MinecraftServer server) {
+		ServerLevel l = Places.rooms(server);
+		if (l == null) return;
+		List<ServerPlayer> here = playersInRoom4(l);
+		if (here.isEmpty()) {
+			if (activeSw != null && !activeSw.isRemoved()) { activeSw.discard(); activeSw = null; }
+			return;
+		}
+		long now = server.getTickCount();
+		FState st = state(server);
+
+		// 1. Удерживаем всех наблюдателей (умерших и призраков лифта) строго внутри периметра лабиринта
+		for (ServerPlayer p : here) {
+			if (p.isSpectator() && !p.isCreative()) {
+				double cx = Math.max(Room4.X0 + 0.8, Math.min(Room4.X1 - 0.8, p.getX()));
+				double cz = Math.max(Room4.Z0 + 0.8, Math.min(Room4.Z1 - 0.8, p.getZ()));
+				double cy = Math.max(Room4.FLOOR + 1.0, Math.min(Room4.TOP - 1.2, p.getY()));
+				if (cx != p.getX() || cz != p.getZ() || cy != p.getY()) {
+					p.teleportTo(l, cx, cy, cz, Set.of(), p.getYRot(), p.getXRot(), false);
+				}
+			}
+		}
+
+		// 2. Периодическая синхронизация голов-возрождалок и ножа
+		if (now % 20 == 0 && liftPhase == 0) {
+			syncReviveHeads(l);
+			if (!st.knifeOwner.isEmpty()) {
+				for (ServerPlayer p : here) {
+					if (st.knifeOwner.equals(p.getUUID().toString())) giveKnifeItem(p);
+				}
+			}
+		}
+
+		// 3. Лифт: поездка наверх и переход в «КОМНАТУ 5»
+		if (liftPhase > 0) {
+			tickLiftRide(l, here, st);
+			sendStates(here, Map.of());
+			return;
+		}
+
+		// 4. Вход в открытый лифт → режим призрака; когда все в лифте → поехали наверх!
+		if (Room4Signal.unlocked(server)) {
+			tickLiftBoarding(l, here);
+			if (liftPhase > 0) {
+				sendStates(here, Map.of());
+				return;
+			}
+		}
+
+		// 5. Разлучник: бродячий Скинволкер + триггер «двое ближе 20 бл. без стены 10 с»
+		Map<UUID, Float> glitchMap = tickSplitter(l, here, now);
+
+		// 6. Шлём состояние клиентам (глитч, призрак, лифт, эмблема ножа, баннеры)
+		if (now % 2 == 0 || !pendingKnifePopup.isEmpty() || !pendingBanner.isEmpty()) {
+			sendStates(here, glitchMap);
+		}
+	}
+
+	private static Map<UUID, Float> tickSplitter(ServerLevel l, List<ServerPlayer> here, long now) {
+		Map<UUID, Float> glitch = new HashMap<>();
+		List<ServerPlayer> living = new ArrayList<>();
+		for (ServerPlayer p : here) {
+			if (p.isAlive() && !p.isSpectator() && !p.isCreative() && !deadPlayers.contains(p.getUUID()) && !liftGhosts.contains(p.getUUID())) {
+				living.add(p);
+			}
+		}
+
+		// Поддерживаем одного бродячего Скинволкера в лабиринте (чтобы игроки могли случайно на него наткнуться!)
+		if (activeSw != null && activeSw.isRemoved()) activeSw = null;
+		if (activeSw == null && !living.isEmpty() && now >= nextSwSpawn) {
+			spawnRoamingSkinwalker(l, living);
+		}
+
+		// Проверяем пары живых игроков ближе 20 блоков без стены
+		Set<String> seenPairs = new HashSet<>();
+		for (int i = 0; i < living.size(); i++) {
+			ServerPlayer a = living.get(i);
+			if (inSafeExit(a.getX(), a.getZ())) continue;
+			for (int j = i + 1; j < living.size(); j++) {
+				ServerPlayer b = living.get(j);
+				if (inSafeExit(b.getX(), b.getZ())) continue;
+				if (a.distanceToSqr(b) > 20.0 * 20.0) continue;
+				if (!clearLine(l, a, b)) continue;
+
+				String key = pairKey(a.getUUID(), b.getUUID());
+				seenPairs.add(key);
+				if (now < splitCooldownUntil) continue;
+
+				int t = pairTicks.getOrDefault(key, 0) + 1;
+				pairTicks.put(key, t);
+				float g = Math.min(1f, t / (float) SPLIT_TICKS);
+				glitch.merge(a.getUUID(), g, Math::max);
+				glitch.merge(b.getUUID(), g, Math::max);
+
+				// Нарастающий звук предупреждения Разлучника обоим игрокам
+				if (t == 40 || t == 105 || t == 160) {
+					float vol = t == 40 ? 0.35f : t == 105 ? 0.65f : 0.95f;
+					for (ServerPlayer pl : new ServerPlayer[]{a, b}) {
+						pl.connection.send(new ClientboundSoundPacket(BuiltInRegistries.SOUND_EVENT.wrapAsHolder(ModSounds.ROOM4_SPLIT),
+								SoundSource.MASTER, pl.getX(), pl.getEyeY(), pl.getZ(), vol, 1.0f, l.getRandom().nextLong()));
+					}
+				}
+
+				if (t >= SPLIT_TICKS) {
+					pairTicks.put(key, 0);
+					splitCooldownUntil = now + 240;
+					summonSplitterAttack(l, a, b);
+				}
+			}
+		}
+
+		// Плавный спад счётчика, если игроки разошлись или зашли за стену
+		var it = pairTicks.entrySet().iterator();
+		while (it.hasNext()) {
+			var e = it.next();
+			if (!seenPairs.contains(e.getKey())) {
+				int v = e.getValue() - 4;
+				if (v <= 0) it.remove();
+				else e.setValue(v);
+			}
+		}
+
+		// Во время активной погони скинволкера слегка сбоит VHS рядом с ним
+		if (activeSw != null && !activeSw.isRemoved() && activeSw.phase() >= SkinwalkerEntity.P_TRANSFORM) {
+			for (ServerPlayer p : living) {
+				double d = Math.sqrt(p.distanceToSqr(activeSw));
+				if (d < 16.0) {
+					float g = (float) Math.max(0.0, (1.0 - d / 16.0) * 0.75);
+					glitch.merge(p.getUUID(), g, Math::max);
+				}
+			}
+		}
+		return glitch;
+	}
+
+	private static boolean clearLine(ServerLevel l, ServerPlayer a, ServerPlayer b) {
+		HitResult res = l.clip(new ClipContext(a.getEyePosition(), b.getEyePosition(), ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, a));
+		return res.getType() == HitResult.Type.MISS;
+	}
+
+	private static String pairKey(UUID a, UUID b) {
+		return a.compareTo(b) < 0 ? a + ":" + b : b + ":" + a;
+	}
+
+	private static void spawnRoamingSkinwalker(ServerLevel l, List<ServerPlayer> living) {
+		Random r = new Random();
+		for (int tries = 0; tries < 30; tries++) {
+			int ci = 1 + r.nextInt(Room4.N - 2), cj = 1 + r.nextInt(Room4.N - 2);
+			if (Room4.inside(ci, cj, Room4.MID0, Room4.MID1, Room4.MID0, Room4.MID1)) continue;
+			Vec3 at = new Vec3(Room4.X0 + ci * Room4.CELL + 5.5, Room4.FLOOR + 1, Room4.Z0 + cj * Room4.CELL + 5.5);
+			double minD2 = Double.MAX_VALUE;
+			for (ServerPlayer p : living) minD2 = Math.min(minD2, p.distanceToSqr(at));
+			if (minD2 < 24.0 * 24.0 || minD2 > 60.0 * 60.0) continue;
+			if (!l.getBlockState(BlockPos.containing(at)).isAir()) continue;
+
+			SkinwalkerEntity sw = ModEntities.SKINWALKER.create(l, EntitySpawnReason.TRIGGERED);
+			if (sw == null) return;
+			sw.setPos(at.x, at.y, at.z);
+			sw.setMimicUuid(living.get(r.nextInt(living.size())).getUUID());
+			activeSw = sw;   // ДО addFreshEntity: иначе ENTITY_LOAD сразу удалит нового скинволкера!
+			l.addFreshEntity(sw);
+			return;
+		}
+		nextSwSpawn = l.getServer().getTickCount() + 100;
+	}
+
+	/** Основной триггер Разлучника (10 с рядом): спавнит/телепортирует Скинволкера поблизости и запускает погоню. */
+	public static void summonSplitterAttack(ServerLevel l, ServerPlayer a, ServerPlayer b) {
+		ServerPlayer target = (b == null || l.getRandom().nextBoolean()) ? a : b;
+		Vec3 spawnPos = findSpotNear(l, target.position(), 11.0, 17.0);
+		if (spawnPos == null) spawnPos = findSpotNear(l, target.position(), 6.0, 22.0);
+		if (spawnPos == null) return;
+
+		if (activeSw == null || activeSw.isRemoved()) {
+			SkinwalkerEntity sw = ModEntities.SKINWALKER.create(l, EntitySpawnReason.TRIGGERED);
+			if (sw == null) return;
+			sw.setPos(spawnPos.x, spawnPos.y, spawnPos.z);
+			sw.setMimicUuid(target.getUUID());
+			activeSw = sw;   // ДО addFreshEntity
+			l.addFreshEntity(sw);
+		} else {
+			activeSw.teleportTo(l, spawnPos.x, spawnPos.y, spawnPos.z, Set.of(), 0f, 0f, true);
+		}
+		activeSw.triggerChase(target, true);
+	}
+
+	private static Vec3 findSpotNear(ServerLevel l, Vec3 center, double minR, double maxR) {
+		Random r = new Random();
+		for (int t = 0; t < 32; t++) {
+			double ang = r.nextDouble() * Math.PI * 2;
+			double dist = minR + r.nextDouble() * (maxR - minR);
+			double x = center.x + Math.cos(ang) * dist;
+			double z = center.z + Math.sin(ang) * dist;
+			if (!Room4.inRoom4(x, z) || inSafeExit(x, z)) continue;
+			BlockPos bp = BlockPos.containing(x, Room4.FLOOR + 1, z);
+			if (l.getBlockState(bp).isAir() && l.getBlockState(bp.above()).isAir()) {
+				return new Vec3(bp.getX() + 0.5, Room4.FLOOR + 1, bp.getZ() + 0.5);
+			}
+		}
+		return null;
+	}
+
+	// ======================================================================= лифт с призраками и Комната 5
+
+	private static void tickLiftBoarding(ServerLevel l, List<ServerPlayer> here) {
+		int eligible = 0;
+		for (ServerPlayer p : here) {
+			if (deadPlayers.contains(p.getUUID())) continue;
+			eligible++;
+			if (liftGhosts.contains(p.getUUID())) continue;
+			// Игрок зашёл в кабину лифта
+			if (Math.abs(p.getX() - Room4.LIFT.x) <= 1.65 && Math.abs(p.getZ() - Room4.LIFT.z) <= 1.65) {
+				liftGhosts.add(p.getUUID());
+				if (!p.isCreative()) p.setGameMode(GameType.SPECTATOR);
+				Room4Power.timed(p, H_LIFT_GHOST, 120);
+				l.playSound(null, Room4.LIFT.x, Room4.LIFT.y + 1.5, Room4.LIFT.z, SoundEvents.AMETHYST_BLOCK_CHIME, SoundSource.BLOCKS, 0.8f, 0.8f);
+			}
+		}
+		if (eligible > 0 && liftGhosts.size() >= eligible) {
+			startLiftRide(l, here);
+		}
+	}
+
+	public static void startLiftRide(ServerLevel l, List<ServerPlayer> here) {
+		if (liftPhase > 0) return;
+		liftPhase = 1;
+		liftTick = 0;
+		if (activeSw != null && !activeSw.isRemoved()) { activeSw.discard(); activeSw = null; }
+		pairTicks.clear();
+
+		// Возвращаем всех призраков в тела внутри кабины лифта
+		int idx = 0;
+		double[][] offsets = {{0, 0}, {-0.75, -0.4}, {0.75, -0.4}, {0, -0.8}};
+		for (ServerPlayer p : here) {
+			if (deadPlayers.contains(p.getUUID())) {
+				deadPlayers.remove(p.getUUID());
+			}
+			if (!p.isCreative()) p.setGameMode(GameType.ADVENTURE);
+			p.setHealth(p.getMaxHealth());
+			double[] off = offsets[idx++ % offsets.length];
+			p.teleportTo(l, Room4.LIFT.x + off[0], Room4.LIFT.y, Room4.LIFT.z + off[1], Set.of(), 0f, 0f, true);
+		}
+		liftGhosts.clear();
+
+		// Закрываем двери лифта + звуки захлопывания и старта движения вверх
+		Room4Signal.setLiftDoors(l, false);
+		l.playSound(null, Room4.LIFT.x, Room4.LIFT.y + 1.5, Room4.LIFT.z, SoundEvents.IRON_DOOR_CLOSE, SoundSource.BLOCKS, 1.0f, 0.7f);
+		l.playSound(null, Room4.LIFT.x, Room4.LIFT.y + 2.0, Room4.LIFT.z, ModSounds.ZAVOD_HATCH_SLAM, SoundSource.BLOCKS, 0.9f, 0.85f);
+		l.playSound(null, Room4.LIFT.x, Room4.LIFT.y + 2.0, Room4.LIFT.z, ModSounds.ROOM3_BOARD, SoundSource.BLOCKS, 1.4f, 0.75f);
+	}
+
+	private static void tickLiftRide(ServerLevel l, List<ServerPlayer> here, FState st) {
+		liftTick++;
+		if (liftTick == LIFT_FADE_TICK) {
+			liftPhase = 2;
+		}
+		if (liftTick % 24 == 0 && liftTick < LIFT_FADE_TICK) {
+			l.playSound(null, Room4.LIFT.x, Room4.LIFT.y + 2.0, Room4.LIFT.z, ModSounds.ZAVOD_HATCH_MOVE, SoundSource.BLOCKS, 0.7f, 0.8f);
+		}
+		if (liftTick >= LIFT_RIDE_TICKS) {
+			st.won = true;
+			st.setDirty();
+			liftPhase = 0;
+			liftTick = 0;
+			liftGhosts.clear();
+			deadPlayers.clear();
+
+			for (ServerPlayer p : here) {
+				clearRoom4ItemsKeepKnife(p);
+				if (!p.isCreative()) p.setGameMode(GameType.ADVENTURE);
+				p.setHealth(p.getMaxHealth());
+				p.teleportTo(l, Room4.ROOM5_SPAWN.x, Room4.ROOM5_SPAWN.y, Room4.ROOM5_SPAWN.z, Set.of(), 180f, 0f, true);
+				p.fallDistance = 0;
+				if (ServerPlayNetworking.canSend(p, HubPayloads.ZavodFinal.TYPE)) {
+					ServerPlayNetworking.send(p, new HubPayloads.ZavodFinal(3, 0));
+				}
+				if (ServerPlayNetworking.canSend(p, HubPayloads.Room4FinalState.TYPE)) {
+					ServerPlayNetworking.send(p, new HubPayloads.Room4FinalState(0f, 0, 0, 0, false, false, ""));
+				}
+			}
+			l.playSound(null, Room4.ROOM5_SPAWN.x, Room4.ROOM5_SPAWN.y + 1.5, Room4.ROOM5_SPAWN.z, SoundEvents.IRON_DOOR_OPEN, SoundSource.BLOCKS, 1.0f, 0.85f);
+		}
+	}
+
+	/** Убираем все временные предметы комнаты 4 (предохранители, локатор, камеру, головы), но НЕВИДИМЫЙ НОЖ оставляем до финала! */
+	private static void clearRoom4ItemsKeepKnife(ServerPlayer p) {
+		for (int i = 0; i < p.getInventory().getContainerSize(); i++) {
+			ItemStack st = p.getInventory().getItem(i);
+			if (st.is(ModItems.FUSE) || st.is(ModItems.LOCATOR) || st.is(ModItems.CAMERA) || isReviveHead(st)) {
+				p.getInventory().setItem(i, ItemStack.EMPTY);
+			}
+		}
+	}
+
+	private static void sendStates(List<ServerPlayer> here, Map<UUID, Float> glitch) {
+		int total = 0;
+		for (ServerPlayer p : here) if (!deadPlayers.contains(p.getUUID())) total++;
+		int inLift = liftGhosts.size();
+		for (ServerPlayer p : here) {
+			if (!ServerPlayNetworking.canSend(p, HubPayloads.Room4FinalState.TYPE)) continue;
+			float gl = glitch.getOrDefault(p.getUUID(), 0f);
+			boolean gh = liftGhosts.contains(p.getUUID());
+			boolean knife = pendingKnifePopup.remove(p.getUUID());
+			String banner = pendingBanner.remove(p.getUUID());
+			ServerPlayNetworking.send(p, new HubPayloads.Room4FinalState(gl, liftPhase, inLift, total, gh, knife, banner == null ? "" : banner));
+		}
+	}
+
+	private static List<ServerPlayer> playersInRoom4(ServerLevel l) {
+		List<ServerPlayer> list = new ArrayList<>();
+		for (ServerPlayer p : l.players()) if (Room4Power.in(p)) list.add(p);
+		return list;
+	}
+
+	// ======================================================================= отладка и сброс
+
+	/** Отладка: заспавнить Скинволкера прямо перед игроком (в 4–5 блоках по взгляду, или в свободной клетке рядом). */
+	public static void debugSpawnNear(ServerLevel l, ServerPlayer p, boolean instantChase) {
+		Vec3 look = p.getLookAngle();
+		Vec3 horiz = new Vec3(look.x, 0, look.z);
+		if (horiz.lengthSqr() < 0.01) horiz = new Vec3(0, 0, 1);
+		horiz = horiz.normalize();
+		Vec3 pos = null;
+		// Сначала пробуем прямо по взгляду (5, 4, 3, 2 бл.), затем по кругу вокруг игрока
+		for (double d : new double[]{5.0, 4.0, 3.0, 2.0}) {
+			double x = p.getX() + horiz.x * d;
+			double z = p.getZ() + horiz.z * d;
+			BlockPos bp = BlockPos.containing(x, p.getY(), z);
+			if (l.getBlockState(bp).isAir() && l.getBlockState(bp.above()).isAir()) {
+				pos = new Vec3(x, p.getY(), z);
+				break;
+			}
+		}
+		if (pos == null) {
+			for (int a = 0; a < 12 && pos == null; a++) {
+				double rad = a * (Math.PI / 6.0);
+				double x = p.getX() + Math.cos(rad) * 3.0;
+				double z = p.getZ() + Math.sin(rad) * 3.0;
+				BlockPos bp = BlockPos.containing(x, p.getY(), z);
+				if (l.getBlockState(bp).isAir() && l.getBlockState(bp.above()).isAir()) pos = new Vec3(x, p.getY(), z);
+			}
+		}
+		if (pos == null) pos = p.position();
+
+		if (activeSw != null && !activeSw.isRemoved()) activeSw.discard();
+		SkinwalkerEntity sw = ModEntities.SKINWALKER.create(l, EntitySpawnReason.TRIGGERED);
+		if (sw == null) return;
+		sw.setDebugSpawned(true);
+		sw.setPos(pos.x, pos.y, pos.z);
+		sw.setYRot((float) (Math.toDegrees(Math.atan2(p.getZ() - pos.z, p.getX() - pos.x)) - 90.0));
+		sw.setMimicUuid(p.getUUID());
+		activeSw = sw;   // ДО addFreshEntity: иначе ENTITY_LOAD сразу удалит его!
+		l.addFreshEntity(sw);
+		if (instantChase) sw.triggerChase(p, true);
+	}
+
+	public static void debugKnife(ServerPlayer p) {
+		FState st = state(p.level().getServer());
+		st.knifeOwner = p.getUUID().toString();
+		st.knifeShown = true;
+		st.setDirty();
+		giveKnifeItem(p);
+		pendingKnifePopup.add(p.getUUID());
+	}
+
+	public static void debugWin(ServerLevel l) {
+		startLiftRide(l, playersInRoom4(l));
+	}
+
+	public static void debugResetRevive(ServerLevel l) {
+		FState st = state(l.getServer());
+		st.reviveUsed = false;
+		st.setDirty();
+		syncReviveHeads(l);
+	}
+
+	public static void resetAll(ServerLevel l) {
+		if (activeSw != null && !activeSw.isRemoved()) activeSw.discard();
+		activeSw = null;
+		pairTicks.clear();
+		deadPlayers.clear();
+		liftGhosts.clear();
+		pendingKnifePopup.clear();
+		pendingBanner.clear();
+		liftPhase = 0;
+		liftTick = 0;
+		FState st = state(l.getServer());
+		st.won = false;
+		st.reviveUsed = false;
+		st.knifeOwner = "";
+		st.knifeShown = false;
+		st.setDirty();
+		removeAllReviveHeads(l);
+	}
+
+	public static String debug(MinecraftServer server) {
+		FState st = state(server);
+		return "финал 7д: победа=" + st.won + ", возрождалка потрачена=" + st.reviveUsed
+				+ ", скинволкер=" + (activeSw != null && !activeSw.isRemoved() ? ("фаза " + activeSw.phase()) : "нет")
+				+ ", призраков в лифте=" + liftGhosts.size() + ", умерших=" + deadPlayers.size();
+	}
+
+	// ======================================================================= сохранение
+
+	static FState state(MinecraftServer server) {
+		return server.overworld().getDataStorage().computeIfAbsent(FState.TYPE);
+	}
+
+	static final class FState extends SavedData {
+		static final Codec<FState> CODEC = RecordCodecBuilder.create(i -> i.group(
+				Codec.BOOL.fieldOf("won").forGetter(s -> s.won),
+				Codec.BOOL.fieldOf("reviveUsed").forGetter(s -> s.reviveUsed),
+				Codec.STRING.fieldOf("knifeOwner").forGetter(s -> s.knifeOwner),
+				Codec.BOOL.fieldOf("knifeShown").forGetter(s -> s.knifeShown)
+		).apply(i, (w, ru, ko, ks) -> {
+			FState s = new FState();
+			s.won = w;
+			s.reviveUsed = ru;
+			s.knifeOwner = ko;
+			s.knifeShown = ks;
+			return s;
+		}));
+		static final SavedDataType<FState> TYPE = new SavedDataType<>("vadim_room4_final", FState::new, CODEC, null);
+		boolean won = false;
+		boolean reviveUsed = false;
+		String knifeOwner = "";
+		boolean knifeShown = false;
+	}
+}

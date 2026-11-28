@@ -162,4 +162,60 @@ public final class HubPayloads {
 		public static final StreamCodec<RegistryFriendlyByteBuf, Room4Fx> CODEC = StreamCodec.composite(ByteBufCodecs.VAR_INT, Room4Fx::kind, Room4Fx::new);
 		@Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
 	}
+
+	/** Комната 4 (7в): всплывашка цифры связисту — index 1..3 («ПЕРВАЯ/ВТОРАЯ/ТРЕТЬЯ ЦИФРА»), digit 0..9. */
+	public record Room4Digit(int index, int digit) implements CustomPacketPayload {
+		public static final Type<Room4Digit> TYPE = new Type<>(VadimNaTrone.id("room4_digit"));
+		public static final StreamCodec<RegistryFriendlyByteBuf, Room4Digit> CODEC = StreamCodec.composite(
+				ByteBufCodecs.VAR_INT, Room4Digit::index, ByteBufCodecs.VAR_INT, Room4Digit::digit, Room4Digit::new);
+		@Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+	}
+
+	/** Комната 4 (7в): панель кода выхода — result: 0 открыть, 1 неверный код, 2 открыто. */
+	public record Room4Keypad(int result) implements CustomPacketPayload {
+		public static final Type<Room4Keypad> TYPE = new Type<>(VadimNaTrone.id("room4_keypad"));
+		public static final StreamCodec<RegistryFriendlyByteBuf, Room4Keypad> CODEC = StreamCodec.composite(ByteBufCodecs.VAR_INT, Room4Keypad::result, Room4Keypad::new);
+		@Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+	}
+
+	/** Комната 4 (7в), клиент → сервер: введённый на панели выхода 3-значный код. */
+	public record Room4KeypadAct(String code) implements CustomPacketPayload {
+		public static final Type<Room4KeypadAct> TYPE = new Type<>(VadimNaTrone.id("room4_keypad_act"));
+		public static final StreamCodec<RegistryFriendlyByteBuf, Room4KeypadAct> CODEC = StreamCodec.composite(ByteBufCodecs.stringUtf8(8), Room4KeypadAct::code, Room4KeypadAct::new);
+		@Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+	}
+
+	/** Комната 4 (7г), клиент → сервер: включён ли ночной режим камеры оператора. */
+	public record Room4CamState(boolean night) implements CustomPacketPayload {
+		public static final Type<Room4CamState> TYPE = new Type<>(VadimNaTrone.id("room4_cam_state"));
+		public static final StreamCodec<RegistryFriendlyByteBuf, Room4CamState> CODEC = StreamCodec.composite(ByteBufCodecs.BOOL, Room4CamState::night, Room4CamState::new);
+		@Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+	}
+
+	/** Комната 4 (7г), сервер → клиент: заряд батареи камеры оператора (0..100). */
+	public record Room4Battery(int battery) implements CustomPacketPayload {
+		public static final Type<Room4Battery> TYPE = new Type<>(VadimNaTrone.id("room4_battery"));
+		public static final StreamCodec<RegistryFriendlyByteBuf, Room4Battery> CODEC = StreamCodec.composite(ByteBufCodecs.VAR_INT, Room4Battery::battery, Room4Battery::new);
+		@Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+	}
+
+	/**
+	 * Комната 4 (7д), сервер → клиент: состояние разлучника, лифта, призраков и ножа.
+	 * glitch — сбой VHS 0..1; liftPhase — 0 нет, 1 поездка (тряска), 2 затемнение;
+	 * liftIn/liftTotal — сколько зашло в лифт; ghost — ты сейчас призрак; showKnife — показать эмблему ножа (1 раз);
+	 * banner — срочное сообщение (например, «Friend умер» или «Friend возрождён»).
+	 */
+	public record Room4FinalState(float glitch, int liftPhase, int liftIn, int liftTotal, boolean ghost, boolean showKnife, String banner) implements CustomPacketPayload {
+		public static final Type<Room4FinalState> TYPE = new Type<>(VadimNaTrone.id("room4_final_state"));
+		public static final StreamCodec<RegistryFriendlyByteBuf, Room4FinalState> CODEC = StreamCodec.composite(
+				ByteBufCodecs.FLOAT, Room4FinalState::glitch,
+				ByteBufCodecs.VAR_INT, Room4FinalState::liftPhase,
+				ByteBufCodecs.VAR_INT, Room4FinalState::liftIn,
+				ByteBufCodecs.VAR_INT, Room4FinalState::liftTotal,
+				ByteBufCodecs.BOOL, Room4FinalState::ghost,
+				ByteBufCodecs.BOOL, Room4FinalState::showKnife,
+				ByteBufCodecs.stringUtf8(64), Room4FinalState::banner,
+				Room4FinalState::new);
+		@Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+	}
 }

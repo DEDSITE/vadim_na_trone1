@@ -3,7 +3,8 @@
 	"package": "ru.vadim.mixin",
 	"compatibilityLevel": "JAVA_21",
 	"mixins": [
-		"EntityVisibilityMixin"
+		"EntityVisibilityMixin",
+		"HideKnifeMixin"
 	],
 	"injectors": {
 		"defaultRequire": 1

@@ -561,7 +561,8 @@
     "sounds": [
       {
         "name": "vadim_na_trone:room4/alarm",
-        "stream": true
+        "stream": true,
+        "attenuation_distance": 60
       }
     ]
   },
@@ -621,5 +622,30 @@
       "vadim_na_trone:room4/carpet11",
       "vadim_na_trone:room4/carpet12"
     ]
-  }
+  },
+  "room4_phone_ring": {
+    "sounds": [
+      {
+        "name": "vadim_na_trone:room4/phone_ring",
+        "attenuation_distance": 28
+      }
+    ]
+  },
+  "room4_locator_beep": {
+    "sounds": [
+      {
+        "name": "vadim_na_trone:room4/locator_beep"
+      }
+    ]
+  },
+  "room4_voice_0": { "sounds": [{ "name": "vadim_na_trone:room4/voice_0", "stream": true }] },
+  "room4_voice_1": { "sounds": [{ "name": "vadim_na_trone:room4/voice_1", "stream": true }] },
+  "room4_voice_2": { "sounds": [{ "name": "vadim_na_trone:room4/voice_2", "stream": true }] },
+  "room4_voice_3": { "sounds": [{ "name": "vadim_na_trone:room4/voice_3", "stream": true }] },
+  "room4_voice_4": { "sounds": [{ "name": "vadim_na_trone:room4/voice_4", "stream": true }] },
+  "room4_voice_5": { "sounds": [{ "name": "vadim_na_trone:room4/voice_5", "stream": true }] },
+  "room4_voice_6": { "sounds": [{ "name": "vadim_na_trone:room4/voice_6", "stream": true }] },
+  "room4_voice_7": { "sounds": [{ "name": "vadim_na_trone:room4/voice_7", "stream": true }] },
+  "room4_voice_8": { "sounds": [{ "name": "vadim_na_trone:room4/voice_8", "stream": true }] },
+  "room4_voice_9": { "sounds": [{ "name": "vadim_na_trone:room4/voice_9", "stream": true }] }
 }

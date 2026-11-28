@@ -16,5 +16,6 @@ public abstract class EntityVisibilityMixin {
 		Entity self = (Entity) (Object) this;
 		if (self.getTags().contains(Room1.SECRET)) cir.setReturnValue(Room1.canSee(self, p));
 		else if (self.getTags().contains(ru.vadim.world.Room2.SECRET)) cir.setReturnValue(ru.vadim.world.Room2.canSee(self, p));
+		else if (self.getTags().contains(ru.vadim.world.Room4Operator.SECRET_OP)) cir.setReturnValue(ru.vadim.world.Room4Operator.canSee(self, p));
 	}
 }

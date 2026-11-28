@@ -52,6 +52,16 @@ public class VadimNaTroneClient implements ClientModInitializer {
 				ru.vadim.client.render.GovnozavrModel::createBodyLayer);
 		EntityRendererRegistry.register(ModEntities.GOVNOZAVR, ru.vadim.client.render.GovnozavrRenderer::new);
 		EntityRendererRegistry.register(ModEntities.ROCKET_SKELETON, net.minecraft.client.renderer.entity.SkeletonRenderer::new);
+		// комната 4 (7д): Разлучник / Скинволкер (тело игрока + 4 паучьи ноги + чёрная голова со светящимися глазами)
+		net.fabricmc.fabric.api.client.rendering.v1.EntityModelLayerRegistry.registerModelLayer(ru.vadim.client.render.SkinwalkerModel.LAYER,
+				ru.vadim.client.render.SkinwalkerModel::createBodyLayer);
+		net.fabricmc.fabric.api.client.rendering.v1.EntityModelLayerRegistry.registerModelLayer(ru.vadim.client.render.SkinwalkerSpiderModel.LEGS_LAYER,
+				ru.vadim.client.render.SkinwalkerSpiderModel::createLegsLayer);
+		net.fabricmc.fabric.api.client.rendering.v1.EntityModelLayerRegistry.registerModelLayer(ru.vadim.client.render.SkinwalkerSpiderModel.HEAD_LAYER,
+				ru.vadim.client.render.SkinwalkerSpiderModel::createHeadLayer);
+		net.fabricmc.fabric.api.client.rendering.v1.EntityModelLayerRegistry.registerModelLayer(ru.vadim.client.render.SkinwalkerSpiderModel.EYES_LAYER,
+				ru.vadim.client.render.SkinwalkerSpiderModel::createEyesLayer);
+		EntityRendererRegistry.register(ModEntities.SKINWALKER, ru.vadim.client.render.SkinwalkerRenderer::new);
 		BlockEntityRenderers.register(ModBlocks.NOTES_BE, NotesBoardRenderer::new);
 		BlockEntityRenderers.register(ModBlocks.TV_BE, TvRenderer::new);
 		BlockEntityRenderers.register(ru.vadim.block.ZavodBlocks.CRT_FEED_BE, ru.vadim.client.render.CrtFeedRenderer::new);
@@ -110,6 +120,13 @@ public class VadimNaTroneClient implements ClientModInitializer {
 		HudRenderCallback.EVENT.register(ru.vadim.client.room.Room4Client::render);
 		ClientPlayNetworking.registerGlobalReceiver(HubPayloads.Room4Panel.TYPE, (p, ctx) -> ru.vadim.client.room.Room4PanelScreen.onPanel(p));
 		ClientPlayNetworking.registerGlobalReceiver(HubPayloads.Room4Fx.TYPE, (p, ctx) -> ru.vadim.client.room.Room4Client.onFx(p));
+		ClientPlayNetworking.registerGlobalReceiver(HubPayloads.Room4Digit.TYPE, (p, ctx) -> ru.vadim.client.room.Room4Client.onDigit(p));
+		ClientPlayNetworking.registerGlobalReceiver(HubPayloads.Room4Keypad.TYPE, (p, ctx) -> ru.vadim.client.room.Room4KeypadScreen.onPacket(p));
+		ru.vadim.client.room.Room4CameraClient.register();
+		ClientTickEvents.END_CLIENT_TICK.register(ru.vadim.client.room.Room4CameraClient::tick);
+		HudRenderCallback.EVENT.register(ru.vadim.client.room.Room4CameraClient::render);
+		ClientPlayNetworking.registerGlobalReceiver(HubPayloads.Room4Battery.TYPE, (p, ctx) -> ru.vadim.client.room.Room4CameraClient.onBattery(p));
+		ClientPlayNetworking.registerGlobalReceiver(HubPayloads.Room4FinalState.TYPE, (p, ctx) -> ru.vadim.client.room.Room4Client.onFinalState(p));
 		ClientPlayNetworking.registerGlobalReceiver(HubPayloads.Room2State.TYPE, (p, ctx) -> ru.vadim.client.room.Room2Client.onState(p));
 		ClientTickEvents.END_CLIENT_TICK.register(ru.vadim.client.room.Room2Client::tick);
 		HudRenderCallback.EVENT.register(ru.vadim.client.room.Room2Client::render);

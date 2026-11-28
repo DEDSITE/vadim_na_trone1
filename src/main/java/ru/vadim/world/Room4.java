@@ -51,6 +51,8 @@ public final class Room4 {
 	/** Центр 3×3 клетки — зал выхода (лифт). */
 	static final int MID0 = 6, MID1 = 8;
 	public static final Vec3 LIFT = new Vec3(X0 + 75.5, 64, Z0 + 75.5);
+	/** Заглушка «КОМНАТА 5» (x 400..412, z −6..6). */
+	public static final Vec3 ROOM5_SPAWN = new Vec3(406.5, 64, 0.5);
 
 	private static Layout layout;
 	private static final List<Flicker> flickers = new ArrayList<>();
@@ -261,7 +263,10 @@ public final class Room4 {
 		for (BlockPos v : lay.vents) l.setBlock(v, Room4Blocks.VENT.defaultBlockState(), Block.UPDATE_CLIENTS);
 		for (BlockPos p : lay.lamps) l.setBlock(p, Room4Blocks.LAMP.defaultBlockState().setValue(Room4Blocks.Lamp.LIT, !lay.broken.contains(p)), Block.UPDATE_CLIENTS);
 		buildLift(l);
+		buildRoom5Stub(l);
 		Room4Power.placeBoxes(l);
+		Room4Signal.place(l);
+		Room4Operator.place(l);
 		VadimNaTrone.LOG.info("[room4] лабиринт построен за {} мс: ламп {}, мёртвых {}, моргают {}", System.currentTimeMillis() - t0,
 				lay.lamps.size(), lay.broken.size(), lay.flicker.size());
 	}
@@ -279,6 +284,32 @@ public final class Room4 {
 					: net.minecraft.world.level.block.state.properties.DoorHingeSide.LEFT);
 			l.setBlock(new BlockPos(x, FLOOR + 1, cz + 2), d, Block.UPDATE_CLIENTS);
 			l.setBlock(new BlockPos(x, FLOOR + 2, cz + 2), d.setValue(DoorBlock.HALF, DoubleBlockHalf.UPPER), Block.UPDATE_CLIENTS);
+		}
+	}
+
+	/** Заглушка «КОМНАТА 5» (как заглушка комнаты 4 в Room3): бетонная коробка 11×11 с фонарём и надписью. */
+	private static void buildRoom5Stub(ServerLevel l) {
+		BlockState air = Blocks.AIR.defaultBlockState();
+		BlockState gray = Blocks.GRAY_CONCRETE.defaultBlockState();
+		BlockState smooth = Blocks.SMOOTH_STONE.defaultBlockState();
+		for (int x = 400; x <= 412; x++) for (int z = -6; z <= 6; z++) for (int y = 62; y <= 70; y++)
+			set(l, x, y, z, (x == 400 || x == 412 || z == -6 || z == 6 || y == 62 || y == 70) ? gray : air);
+		for (int x = 401; x <= 411; x++) for (int z = -5; z <= 5; z++) {
+			set(l, x, 63, z, smooth);
+			if (x == 401 || x == 411 || z == -5 || z == 5) for (int y = 64; y <= 69; y++) set(l, x, y, z, gray);
+		}
+		set(l, 406, 68, 0, Blocks.LANTERN.defaultBlockState().setValue(net.minecraft.world.level.block.LanternBlock.HANGING, true));
+		set(l, 406, 69, 0, Blocks.IRON_CHAIN.defaultBlockState());
+		for (var e : l.getEntities(net.minecraft.world.entity.EntityType.TEXT_DISPLAY, en -> en.getTags().contains("vadim_r5_stub"))) e.discard();
+		var t = net.minecraft.world.entity.EntityType.TEXT_DISPLAY.create(l, net.minecraft.world.entity.EntitySpawnReason.TRIGGERED);
+		if (t != null) {
+			t.setPos(406.5, 66.2, -4.4);
+			t.setText(net.minecraft.network.chat.Component.literal("КОМНАТА 5\n").withColor(0xB0B0B0)
+					.append(net.minecraft.network.chat.Component.literal("в разработке").withColor(0x808080)));
+			t.setBackgroundColor(0);
+			t.setTransformation(new com.mojang.math.Transformation(null, null, new org.joml.Vector3f(1.6f), null));
+			t.addTag("vadim_r5_stub");
+			l.addFreshEntity(t);
 		}
 	}
 
@@ -303,6 +334,11 @@ public final class Room4 {
 		}
 		spawnAt(l, p, s);
 		Room4Power.assignRole(p);
+		Room4Final.onEnter(l, p);
+	}
+
+	public static int sectorFor(MinecraftServer server, ServerPlayer p) {
+		return state(server).sectors.getOrDefault(p.getUUID().toString(), 0);
 	}
 
 	public static void spawnAt(ServerLevel l, ServerPlayer p, int sector) {

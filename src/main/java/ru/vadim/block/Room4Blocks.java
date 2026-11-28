@@ -41,7 +41,34 @@ public final class Room4Blocks {
 	public static final Block FUSEBOX = Registry.register(BuiltInRegistries.BLOCK, VadimNaTrone.id("room4_fusebox"),
 			new FuseBox(Ids.block("room4_fusebox").mapColor(MapColor.METAL).strength(-1f, 3600000f).sound(SoundType.METAL)));
 
+	/** Аварийный красный телефон на стене (7в, вариант C): POWERED = звонит (горит тревожная лампа). */
+	public static final Block PHONE = Registry.register(BuiltInRegistries.BLOCK, VadimNaTrone.id("room4_phone"),
+			new FuseBox(Ids.block("room4_phone").mapColor(MapColor.COLOR_RED).strength(-1f, 3600000f).sound(SoundType.METAL)
+					.lightLevel(s -> s.getValue(FuseBox.POWERED) ? 5 : 0)));
+
+	/** Панель ввода 3-значного кода выхода у лифта (7в): OPEN = код принят. */
+	public static final Block KEYPAD = Registry.register(BuiltInRegistries.BLOCK, VadimNaTrone.id("room4_keypad"),
+			new Keypad(Ids.block("room4_keypad").mapColor(MapColor.METAL).strength(-1f, 3600000f).sound(SoundType.METAL)));
+
+	/** Розетка в стене (7г): POWERED = в секторе есть ток, оператор может заряжать камеру. */
+	public static final Block OUTLET = Registry.register(BuiltInRegistries.BLOCK, VadimNaTrone.id("room4_outlet"),
+			new FuseBox(Ids.block("room4_outlet").mapColor(MapColor.SAND).strength(-1f, 3600000f).sound(SoundType.STONE)
+					.lightLevel(s -> s.getValue(FuseBox.POWERED) ? 2 : 0)));
+
 	private Room4Blocks() {}
+
+	public static final class Keypad extends Block {
+		public static final net.minecraft.world.level.block.state.properties.EnumProperty<net.minecraft.core.Direction> FACING = BlockStateProperties.HORIZONTAL_FACING;
+		public static final BooleanProperty OPEN = BlockStateProperties.OPEN;
+
+		Keypad(Properties p) {
+			super(p);
+			registerDefaultState(defaultBlockState().setValue(FACING, net.minecraft.core.Direction.SOUTH).setValue(OPEN, false));
+		}
+
+		@Override
+		protected void createBlockStateDefinition(StateDefinition.Builder<Block, BlockState> b) { b.add(FACING, OPEN); }
+	}
 
 	public static final class FuseBox extends Block {
 		public static final net.minecraft.world.level.block.state.properties.EnumProperty<net.minecraft.core.Direction> FACING = BlockStateProperties.HORIZONTAL_FACING;

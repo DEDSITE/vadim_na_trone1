@@ -30,6 +30,18 @@ public final class ModItems {
 	public static final Item FUSE = Registry.register(BuiltInRegistries.ITEM, VadimNaTrone.id("room4_fuse"),
 			new Item(Ids.item("room4_fuse").stacksTo(9)));
 
+	/** Комната 4 (7в): локатор телефона — выдаётся связисту, пищит в руке ближе 40 блоков к активному телефону. */
+	public static final Item LOCATOR = Registry.register(BuiltInRegistries.ITEM, VadimNaTrone.id("room4_locator"),
+			new Item(Ids.item("room4_locator").stacksTo(1)));
+
+	/** Комната 4 (7г): видеокамера оператора (VLOGCAM из Стрипухоеда) — ночной режим на N, зум колесом, заряд от розеток. */
+	public static final Item CAMERA = Registry.register(BuiltInRegistries.ITEM, VadimNaTrone.id("room4_camera"),
+			new Item(Ids.item("room4_camera").stacksTo(1)));
+
+	/** Комната 4 (7д): невидимый для остальных нож — выдаётся одному случайному игроку, едет до финала. */
+	public static final Item KNIFE = Registry.register(BuiltInRegistries.ITEM, VadimNaTrone.id("room4_knife"),
+			new Item(Ids.item("room4_knife").stacksTo(1)));
+
 	private ModItems() {}
 
 	private static Item reg(String name) {
