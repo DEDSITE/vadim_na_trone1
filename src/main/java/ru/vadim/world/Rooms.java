@@ -30,7 +30,7 @@ import java.util.Set;
  * комната 3 «Мини-мир» (Room3.build) и заглушка комнаты 4. Сюда попадают после газа на заводе (ZavodFinal) и при перезаходе после него.
  */
 public final class Rooms {
-	public static final int VERSION = 24;   // 24: комната 6 «Клуб ТРОН» (андеграунд-арена + 3D-босс Вадим + толпа + дверь «Выйдет только один» + Комната-Пресс + титры)
+	public static final int VERSION = 25;   // 25: комната 6 — фикс движения стен Пресса (Transformation + реальные блоки), музыка из колонок Клуба, исправлены порталы колонок на сцене
 	public static final String TAG = "vadim_rooms";
 
 	private Rooms() {}

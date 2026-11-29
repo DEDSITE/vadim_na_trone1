@@ -229,20 +229,17 @@ public final class Room6Arena {
 		for (int x = CX - 4; x <= CX + 4; x++) {
 			set(l, x, FLOOR + 1, Z0 + 8, (x & 1) == 0 ? neonGold : gilded);
 		}
-		// Башни концертных колонок MineVegas по бокам сцены (on=false — без казиношной музыки!)
+		// Фронтальные порталы концертных колонок MineVegas по бокам сцены (1 аккуратный ряд лицом в зал, on=false — играет наш клубный трек!)
 		BlockState spkSouth = bs(l, "casinosound:casino_speaker[face=floor,facing=south,on=false]", "minecraft:jukebox");
-		BlockState spkSE = bs(l, "casinosound:casino_speaker[face=floor,facing=east,on=false]", "minecraft:jukebox");
 		BlockState spkSW = bs(l, "casinosound:casino_speaker[face=floor,facing=west,on=false]", "minecraft:jukebox");
 		for (int side : new int[]{-1, 1}) {
-			int bx = CX + side * 8;
-			for (int z = Z0 + 3; z <= Z0 + 6; z++) {
-				for (int y = FLOOR + 2; y <= FLOOR + 5; y++) {
-					set(l, bx, y, z, y == FLOOR + 5 ? blackstone : spkSouth);
-				}
+			// 2 колонки в ширину × 2 в высоту строго в одну линию по Z (z = Z0 + 5), сзади — техническая стена
+			for (int dx : new int[]{7, 8}) {
+				int sx = CX + side * dx;
+				set(l, sx, FLOOR + 2, Z0 + 5, spkSouth);
+				set(l, sx, FLOOR + 3, Z0 + 5, spkSouth);
+				set(l, sx, FLOOR + 4, Z0 + 5, blackstone);
 			}
-			// Дополнительная внутренняя колонка
-			set(l, CX + side * 6, FLOOR + 2, Z0 + 5, spkSouth);
-			set(l, CX + side * 6, FLOOR + 3, Z0 + 5, spkSouth);
 			// Тяжёлые сценические занавесы Macaw's Windows по краям задника
 			BlockState redCurt = bs(l, "mcwwindows:red_curtain[facing=south,tied=none]", "minecraft:red_wool");
 			BlockState blkCurt = bs(l, "mcwwindows:black_curtain[facing=south,tied=none]", "minecraft:black_wool");
@@ -621,34 +618,78 @@ public final class Room6Arena {
 			}
 		}
 
-		// 6. ДВЕ ПОДВИЖНЫЕ СТАЛЬНЫЕ СТЕНЫ КОМНАТЫ-ПРЕССА (BlockDisplay 7×5×1, плавно сжимаются к z = -8.5!)
-		res.pressWallNorth = spawnPressWall(l, live, tag, PRESS_X0, FLOOR + 1, PRESS_Z0 - 1.0);
-		res.pressWallSouth = spawnPressWall(l, live, tag, PRESS_X0, FLOOR + 1, PRESS_Z1 + 1.0);
+		// 6. ДВЕ ПОДВИЖНЫЕ СТАЛЬНЫЕ СТЕНЫ КОМНАТЫ-ПРЕССА (BlockDisplay 7×5×1 внутри освещённого воздуха + реальные блоки следом!)
+		res.pressWallNorth = spawnPressWall(l, live, tag, PRESS_X0, FLOOR + 1, PRESS_Z0, -0.85f);
+		res.pressWallSouth = spawnPressWall(l, live, tag, PRESS_X0, FLOOR + 1, PRESS_Z1, 0.85f);
 
 		return res;
 	}
 
-	private static Display.BlockDisplay spawnPressWall(ServerLevel l, List<Entity> live, String tag, double x, double y, double z) {
+	private static Display.BlockDisplay spawnPressWall(ServerLevel l, List<Entity> live, String tag, double x, double y, double z, float initShiftZ) {
 		Display.BlockDisplay bd = EntityType.BLOCK_DISPLAY.create(l, EntitySpawnReason.TRIGGERED);
 		if (bd == null) return null;
 		bd.setBlockState(Blocks.IRON_BLOCK.defaultBlockState());
 		bd.setPos(x, y, z);
-		bd.setPosRotInterpolationDuration(3);
-		bd.setTransformation(new Transformation(null, null, new Vector3f(7.0f, 5.0f, 1.0f), null));
-		bd.setViewRange(3.0f);
+		bd.setWidth(14.0f);  // огромный culling-box, чтобы стены НИКОГДА не исчезали из кадра!
+		bd.setHeight(8.0f);
+		bd.setBrightnessOverride(new Brightness(13, 13));
+		bd.setTransformationInterpolationDelay(0);
+		bd.setTransformationInterpolationDuration(2);
+		bd.setTransformation(new Transformation(new Vector3f(0f, 0f, initShiftZ), null, new Vector3f(7.0f, 5.0f, 1.0f), null));
+		bd.setViewRange(4.0f);
 		bd.addTag(tag);
 		live.add(bd);
 		l.addFreshEntity(bd);
 		return bd;
 	}
 
-	/** Сдвигает две стальные стены пресса по прогрессу p = 0.0 (у краёв) .. 1.0 (схлопнуты в центре!). */
-	static void updatePressWalls(Display.BlockDisplay north, Display.BlockDisplay south, float p) {
+	/** Очищает реальные блоки внутри камеры Пресса (при сбросе или перед новым запуском). */
+	static void resetPressBlocks(ServerLevel l) {
+		BlockState air = Blocks.AIR.defaultBlockState();
+		for (int x = PRESS_X0; x <= PRESS_X1; x++) {
+			for (int z = PRESS_Z0; z <= PRESS_Z1; z++) {
+				for (int y = FLOOR + 1; y <= PRESS_CEIL - 1; y++) {
+					if (x == 642 && z == DOOR_Z && (y == PRESS_CEIL - 1 || y == PRESS_CEIL - 2)) continue;
+					if (x == 642 && z == DOOR_Z && y == FLOOR + 3) continue;
+					setReal(l, x, y, z, air);
+				}
+			}
+		}
+		setReal(l, 642, PRESS_CEIL - 1, DOOR_Z, Blocks.IRON_CHAIN.defaultBlockState());
+		setReal(l, 642, PRESS_CEIL - 2, DOOR_Z, Blocks.LANTERN.defaultBlockState().setValue(LanternBlock.HANGING, true));
+		setReal(l, 642, FLOOR + 3, DOOR_Z, Blocks.LIGHT.defaultBlockState().setValue(LightBlock.LEVEL, 11));
+	}
+
+	/**
+	 * Плавно сдвигает две стальные стены пресса по прогрессу p = 0.0 (у краёв) .. 1.0 (схлопнуты на z = -8.5!)
+	 * через Transformation + интерполяцию И одновременно застраивает тыл реальными стальными блоками!
+	 */
+	static void updatePressWalls(ServerLevel l, Display.BlockDisplay north, Display.BlockDisplay south, float p) {
 		float clamped = Math.max(0f, Math.min(1f, p));
-		// Внутренний просвет z = -12.0 .. -5.0 (центр -8.5); стены толщиной 1.0 сходятся до -9.5..-8.5 и -8.5..-7.5!
-		double zn = (PRESS_Z0 - 1.0) + clamped * 3.5;
-		double zs = (PRESS_Z1 + 1.0) - clamped * 3.5;
-		if (north != null && !north.isRemoved()) north.setPos(PRESS_X0, FLOOR + 1, zn);
-		if (south != null && !south.isRemoved()) south.setPos(PRESS_X0, FLOOR + 1, zs);
+		float shiftN = -0.85f + clamped * 3.35f; // передняя грань: -11.85 -> -8.50
+		float shiftS = 0.85f - clamped * 3.35f;  // передняя грань: -5.15  -> -8.50
+		if (north != null && !north.isRemoved()) {
+			north.setTransformationInterpolationDelay(0);
+			north.setTransformationInterpolationDuration(2);
+			north.setTransformation(new Transformation(new Vector3f(0f, 0f, shiftN), null, new Vector3f(7.0f, 5.0f, 1.0f), null));
+		}
+		if (south != null && !south.isRemoved()) {
+			south.setTransformationInterpolationDelay(0);
+			south.setTransformationInterpolationDuration(2);
+			south.setTransformation(new Transformation(new Vector3f(0f, 0f, shiftS), null, new Vector3f(7.0f, 5.0f, 1.0f), null));
+		}
+		// Подкрепляем двигающуюся плиту настоящими железными блоками сзади (1 слой на каждые ~33% сжатия!)
+		int solidLayers = (int) Math.floor(clamped * 3.0f);
+		BlockState iron = Blocks.IRON_BLOCK.defaultBlockState();
+		for (int layer = 0; layer < solidLayers && layer < 3; layer++) {
+			int zn = PRESS_Z0 + layer;
+			int zs = PRESS_Z1 - layer;
+			for (int x = PRESS_X0; x <= PRESS_X1; x++) {
+				for (int y = FLOOR + 1; y <= PRESS_CEIL - 1; y++) {
+					if (!l.getBlockState(new BlockPos(x, y, zn)).is(Blocks.IRON_BLOCK)) setReal(l, x, y, zn, iron);
+					if (!l.getBlockState(new BlockPos(x, y, zs)).is(Blocks.IRON_BLOCK)) setReal(l, x, y, zs, iron);
+				}
+			}
+		}
 	}
 }

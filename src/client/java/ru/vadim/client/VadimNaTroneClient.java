@@ -80,6 +80,7 @@ public class VadimNaTroneClient implements ClientModInitializer {
 		ClientTickEvents.END_CLIENT_TICK.register(mc -> {
 			if (mc.level == null) {
 				BarJazz.stopAll();
+				ru.vadim.client.sound.ClubMusic.stop();
 				ru.vadim.client.sound.ZavodAmbience.stopAll();
 				return;
 			}
@@ -87,6 +88,7 @@ public class VadimNaTroneClient implements ClientModInitializer {
 			LampLights.tick(mc);
 			AmbientParticles.tick(mc);
 			BarJazz.tick(mc);
+			ru.vadim.client.sound.ClubMusic.tick(mc);
 			ru.vadim.client.sound.ZavodAmbience.tick(mc);
 			Countdown.tick();
 		});

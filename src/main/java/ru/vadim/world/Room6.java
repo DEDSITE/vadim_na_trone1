@@ -195,7 +195,8 @@ public final class Room6 {
 		victims.clear();
 		betrayedTimers.clear();
 		Room6Arena.setPressBackSeal(l, false);
-		if (spawned != null) Room6Arena.updatePressWalls(spawned.pressWallNorth, spawned.pressWallSouth, 0f);
+		Room6Arena.resetPressBlocks(l);
+		if (spawned != null) Room6Arena.updatePressWalls(l, spawned.pressWallNorth, spawned.pressWallSouth, 0f);
 
 		// Убеждаемся, что хотя бы у одного живого игрока в зале есть секретный нож из Комнаты 4!
 		List<ServerPlayer> alive = alivePlayers(l);
@@ -272,6 +273,7 @@ public final class Room6 {
 		pendingBanner.clear();
 		Room6Arena.setFinalDoorOpen(l, false);
 		Room6Arena.setPressBackSeal(l, false);
+		Room6Arena.resetPressBlocks(l);
 		setup(l);
 		for (ServerPlayer p : playersInRoom6(l)) {
 			if (!p.isCreative()) p.setGameMode(GameType.ADVENTURE);
@@ -286,8 +288,9 @@ public final class Room6 {
 		phaseTick = 0;
 		traitorId = traitor.getUUID();
 		traitorName = traitor.getName().getString();
+		Room6Arena.resetPressBlocks(l);
 		Room6Arena.setPressBackSeal(l, true);
-		if (spawned != null) Room6Arena.updatePressWalls(spawned.pressWallNorth, spawned.pressWallSouth, 0f);
+		if (spawned != null) Room6Arena.updatePressWalls(l, spawned.pressWallNorth, spawned.pressWallSouth, 0f);
 		soundAll(l, ModSounds.ZAVOD_HATCH_SLAM, 0.82f);
 		soundAll(l, SoundEvents.ANVIL_LAND, 0.55f);
 		notifyAll(l, "ДВЕРЬ ЗАХЛОПНУЛАСЬ! СТЕНЫ ДВИЖУТСЯ!");
@@ -535,8 +538,8 @@ public final class Room6 {
 		if (phase == PHASE_PRESS) {
 			float t = Math.min(1.0f, phaseTick / (float) PRESS_DURATION);
 			float progress = t * 0.55f + t * t * 0.45f; // ускоряется к концу!
-			if (spawned != null) {
-				Room6Arena.updatePressWalls(spawned.pressWallNorth, spawned.pressWallSouth, progress);
+			if (spawned != null && phaseTick % 2 == 0) {
+				Room6Arena.updatePressWalls(l, spawned.pressWallNorth, spawned.pressWallSouth, progress);
 			}
 			// Звуки гидравлики и скрежета железа
 			if (phaseTick % 16 == 1) {
