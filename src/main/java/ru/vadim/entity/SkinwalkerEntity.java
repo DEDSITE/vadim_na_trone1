@@ -63,6 +63,10 @@ public class SkinwalkerEntity extends PathfinderMob {
 	private boolean debugSpawned;
 	private boolean panicHunt;
 	private int panicHitCd;
+	private int roamSprintTicks;
+	private int roamPauseTicks;
+	private int roamSprintCd;
+	private float roamLookYaw;
 
 	public SkinwalkerEntity(EntityType<? extends PathfinderMob> type, Level level) {
 		super(type, level);
@@ -140,6 +144,7 @@ public class SkinwalkerEntity extends PathfinderMob {
 			yBodyRot = yaw;
 			setPhase(P_TRANSFORM);
 			entityData.set(TRANSFORM, 0);
+			setSprinting(false);
 			getNavigation().stop();
 			playSound(ModSounds.ROOM4_SW_NOTICE, 2.2f, 1.0f);
 		}
@@ -180,16 +185,18 @@ public class SkinwalkerEntity extends PathfinderMob {
 		}
 	}
 
-	/** Фаза 0: бродит по лабиринту через BFS; заметив игрока, притворяется своим, а при подходе резко орёт и бежит! */
+	/** Фаза 0: бродит как настоящий игрок (шаг Стива 4.3 бл/с + иногда спринт 5.6 бл/с, осмотр комнат, без обтирания стен). */
 	private void tickDisguise(ServerLevel l) {
-		ServerPlayer seen = findNearestVisiblePrey(l, 30.0);
+		ServerPlayer seen = findNearestVisiblePrey(l, 28.0);
 		if (seen != null) {
 			double dist = Math.sqrt(distanceToSqr(seen));
 			if (dist <= 13.5) {
 				triggerChase(seen, false);
 				return;
 			}
+			setSprinting(false);
 			getNavigation().stop();
+			getLookControl().setLookAt(seen, 35f, 35f);
 			if (dist <= 22.0) {
 				if (++spotTicks >= 18) {
 					triggerChase(seen, false);
@@ -202,13 +209,66 @@ public class SkinwalkerEntity extends PathfinderMob {
 		}
 		spotTicks = Math.max(0, spotTicks - 2);
 
-		if (roamGoal == null || distanceToSqr(roamGoal) < 3.0 * 3.0 || tickCount % 160 == 0) {
+		// Короткая пауза-осмотр комнаты (как игрок, который заглянул за угол)
+		if (roamPauseTicks > 0) {
+			roamPauseTicks--;
+			setSprinting(false);
+			getNavigation().stop();
+			double rad = Math.toRadians(roamLookYaw);
+			getLookControl().setLookAt(getX() + Math.cos(rad) * 8.0, getEyeY(), getZ() + Math.sin(rad) * 8.0, 20f, 20f);
+			return;
+		}
+
+		// Выбираем новую дальнюю комнату по прибытии
+		if (roamGoal == null || distanceToSqr(roamGoal) < 2.6 * 2.6 || tickCount % 220 == 0) {
+			if (roamGoal != null && random.nextFloat() < 0.35f) {
+				roamPauseTicks = 14 + random.nextInt(18);
+				roamLookYaw = random.nextFloat() * 360f;
+			}
 			roamGoal = pickRoamCell();
 			lastNavGoal = null;
+			stuckTicks = 0;
 		}
+
+		// Естественное чередование классического шага Стива (4.32 бл/с) и коротких пробежек спринтом (5.61 бл/с)
+		if (roamSprintTicks > 0) {
+			roamSprintTicks--;
+		} else if (roamSprintCd > 0) {
+			roamSprintCd--;
+		} else if (random.nextInt(45) == 0) {
+			roamSprintTicks = 45 + random.nextInt(55); // 2.25–5 с бега
+			roamSprintCd = 90 + random.nextInt(110);   // 4.5–10 с паузы до следующего рывка
+		}
+		boolean sprinting = roamSprintTicks > 0;
+		setSprinting(sprinting);
+		double roamSpeed = sprinting ? 1.27 : 0.98; // ~5.61 бл/с (спринт Стива) / ~4.32 бл/с (шаг Стива)
+
 		if (roamGoal != null) {
 			Vec3 wp = Room4.nextStepTowards(l, position(), roamGoal, !debugSpawned);
-			moveSmoothlyTo(wp, 0.56, false);
+			boolean cleanDirect = clearFootPath(l, wp);
+			if (cleanDirect) {
+				getLookControl().setLookAt(wp.x, getEyeY(), wp.z, 35f, 35f);
+			}
+			moveSmoothlyTo(wp, roamSpeed, cleanDirect);
+
+			// Анти-застревание в маскировке: не трётся об стены, а ровно уходит в центр комнаты/проёма
+			if (tickCount % 10 == 0) {
+				if (stuckCheckPos != null && position().distanceToSqr(stuckCheckPos) < 0.35 * 0.35) {
+					stuckTicks++;
+					lastNavGoal = null;
+					int ci = Math.max(0, Math.min(Room4.N - 1, (int) Math.floor((getX() - Room4.X0) / Room4.CELL)));
+					int cj = Math.max(0, Math.min(Room4.N - 1, (int) Math.floor((getZ() - Room4.Z0) / Room4.CELL)));
+					Vec3 cellCenter = new Vec3(Room4.X0 + ci * Room4.CELL + 5.5, Room4.FLOOR + 1, Room4.Z0 + cj * Room4.CELL + 5.5);
+					getMoveControl().setWantedPosition(cellCenter.x, cellCenter.y, cellCenter.z, 0.98);
+					if (stuckTicks >= 2) {
+						roamGoal = pickRoamCell();
+						stuckTicks = 0;
+					}
+				} else {
+					stuckTicks = 0;
+				}
+				stuckCheckPos = position();
+			}
 		}
 	}
 
@@ -295,7 +355,7 @@ public class SkinwalkerEntity extends PathfinderMob {
 
 		boolean sees = hasLineOfSight(target);
 		double dist2 = distanceToSqr(target);
-		double chaseSpeed = forcedSplit ? 1.18 : 1.14; // ~5.05–5.2 бл/с: шагом (4.3) догонит, спринтом (5.6) реально убежать!
+		double chaseSpeed = 1.47; // ~6.5 бл/с: быстрее обычного спринта (5.61), но убежать спринт-прыжком (7.13) реально!
 		boolean avoidExit = !debugSpawned && !panicHunt;
 
 		Vec3 dest;

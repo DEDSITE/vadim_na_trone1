@@ -245,9 +245,7 @@ public final class Room4Final {
 				pendingKnifePopup.add(p.getUUID());
 			}
 		}
-		if (!st.reviveUsed) {
-			syncReviveHeads(l);
-		}
+		syncReviveHeads(l);
 	}
 
 	public static void giveKnifeItem(ServerPlayer p) {
@@ -286,17 +284,29 @@ public final class Room4Final {
 		}
 	}
 
+	/** Убирает голову-возрождалку ТОЛЬКО конкретного уже возрождённого игрока — головы остальных остаются у всех! */
+	private static void removeReviveHeadsFor(ServerLevel l, String targetId) {
+		for (ServerPlayer p : l.getServer().getPlayerList().getPlayers()) {
+			for (int i = 0; i < p.getInventory().getContainerSize(); i++) {
+				ItemStack st = p.getInventory().getItem(i);
+				if (!isReviveHead(st)) continue;
+				CustomData cd = st.get(DataComponents.CUSTOM_DATA);
+				if (cd != null && targetId.equals(cd.copyTag().getStringOr(REVIVE_ID_KEY, ""))) {
+					p.getInventory().setItem(i, ItemStack.EMPTY);
+				}
+			}
+		}
+	}
+
 	private static void syncReviveHeads(ServerLevel l) {
 		FState st = state(l.getServer());
-		if (st.reviveUsed) {
-			removeAllReviveHeads(l);
-			return;
-		}
+		for (String rev : st.revivedIds) removeReviveHeadsFor(l, rev);
 		List<ServerPlayer> all = playersInRoom4(l);
 		for (ServerPlayer p : all) {
 			if (p.isSpectator() || deadPlayers.contains(p.getUUID()) || liftGhosts.contains(p.getUUID())) continue;
 			for (ServerPlayer mate : all) {
 				if (mate.getUUID().equals(p.getUUID())) continue;
+				if (st.revivedIds.contains(mate.getUUID().toString())) continue;
 				if (!hasReviveHeadFor(p, mate.getUUID())) {
 					p.getInventory().add(createReviveHead(mate));
 				}
@@ -307,14 +317,14 @@ public final class Room4Final {
 	private static void useReviveHead(ServerLevel l, ServerPlayer user, ItemStack stack, BlockPos placedOn) {
 		if (!Room4Power.in(user) || user.isSpectator()) return;
 		FState st = state(l.getServer());
-		if (st.reviveUsed) {
-			removeAllReviveHeads(l);
-			return;
-		}
 		CustomData cd = stack.get(DataComponents.CUSTOM_DATA);
 		if (cd == null) return;
 		String idStr = cd.copyTag().getStringOr(REVIVE_ID_KEY, "");
 		String name = cd.copyTag().getStringOr(REVIVE_NAME_KEY, "Игрок");
+		if (st.revivedIds.contains(idStr)) {
+			removeReviveHeadsFor(l, idStr);
+			return;
+		}
 		UUID targetId;
 		try { targetId = UUID.fromString(idStr); } catch (IllegalArgumentException e) { return; }
 
@@ -325,10 +335,10 @@ public final class Room4Final {
 		ServerPlayer target = l.getServer().getPlayerList().getPlayer(targetId);
 		if (target == null) return;
 
-		// Возрождение (1 раз на всю команду): головы пропадают у ВСЕХ живых!
-		st.reviveUsed = true;
+		// Возрождение конкретного игрока (1 раз на каждого): забираем ТОЛЬКО его голову, головы остальных не возрождённых остаются!
+		st.revivedIds.add(idStr);
 		st.setDirty();
-		removeAllReviveHeads(l);
+		removeReviveHeadsFor(l, idStr);
 		deadPlayers.remove(targetId);
 
 		int sec = Room4.sectorFor(l.getServer(), target);
@@ -389,7 +399,7 @@ public final class Room4Final {
 		liftTick = 0;
 
 		FState st = state(server);
-		st.reviveUsed = false;
+		st.revivedIds.clear();
 		st.setDirty();
 
 		// Полный сброс щитков, предохранителей, телефонов, кода, оператора и ролей
@@ -804,7 +814,7 @@ public final class Room4Final {
 
 	public static void debugResetRevive(ServerLevel l) {
 		FState st = state(l.getServer());
-		st.reviveUsed = false;
+		st.revivedIds.clear();
 		st.setDirty();
 		syncReviveHeads(l);
 	}
@@ -823,7 +833,7 @@ public final class Room4Final {
 		liftTick = 0;
 		FState st = state(l.getServer());
 		st.won = false;
-		st.reviveUsed = false;
+		st.revivedIds.clear();
 		st.knifeOwner = "";
 		st.knifeShown = false;
 		st.setDirty();
@@ -832,7 +842,7 @@ public final class Room4Final {
 
 	public static String debug(MinecraftServer server) {
 		FState st = state(server);
-		return "финал 7д: победа=" + st.won + ", возрождалка потрачена=" + st.reviveUsed
+		return "финал 7д: победа=" + st.won + ", возрождены=" + st.revivedIds.size()
 				+ ", скинволкер=" + (activeSw != null && !activeSw.isRemoved() ? ("фаза " + activeSw.phase()) : "нет")
 				+ ", призраков в лифте=" + liftGhosts.size() + ", умерших=" + deadPlayers.size();
 	}
@@ -846,20 +856,20 @@ public final class Room4Final {
 	static final class FState extends SavedData {
 		static final Codec<FState> CODEC = RecordCodecBuilder.create(i -> i.group(
 				Codec.BOOL.fieldOf("won").forGetter(s -> s.won),
-				Codec.BOOL.fieldOf("reviveUsed").forGetter(s -> s.reviveUsed),
+				Codec.STRING.listOf().optionalFieldOf("revivedIds", List.of()).forGetter(s -> new ArrayList<>(s.revivedIds)),
 				Codec.STRING.fieldOf("knifeOwner").forGetter(s -> s.knifeOwner),
 				Codec.BOOL.fieldOf("knifeShown").forGetter(s -> s.knifeShown)
-		).apply(i, (w, ru, ko, ks) -> {
+		).apply(i, (w, rids, ko, ks) -> {
 			FState s = new FState();
 			s.won = w;
-			s.reviveUsed = ru;
+			s.revivedIds.addAll(rids);
 			s.knifeOwner = ko;
 			s.knifeShown = ks;
 			return s;
 		}));
 		static final SavedDataType<FState> TYPE = new SavedDataType<>("vadim_room4_final", FState::new, CODEC, null);
 		boolean won = false;
-		boolean reviveUsed = false;
+		final Set<String> revivedIds = new HashSet<>();
 		String knifeOwner = "";
 		boolean knifeShown = false;
 	}

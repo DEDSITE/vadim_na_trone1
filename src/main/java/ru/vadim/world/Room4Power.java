@@ -95,6 +95,7 @@ public final class Room4Power {
 	static final class SmilerPack {
 		int darkTicks;
 		int lightGrace;
+		int respawnCd;
 		final List<Smiler> list = new ArrayList<>();
 	}
 
@@ -519,6 +520,7 @@ public final class Room4Power {
 				} else {
 					pack.darkTicks = 0;
 					pack.lightGrace = 0;
+					pack.respawnCd = 0;
 					if (!pack.list.isEmpty()) dissolve(l, p.getUUID(), p);
 					continue;
 				}
@@ -526,14 +528,17 @@ public final class Room4Power {
 				pack.lightGrace = 0;
 				pack.darkTicks++;
 			}
+			if (pack.respawnCd > 0) pack.respawnCd--;
 			// Группа из 1–3 Улыбак с разных сторон (в панике лифта лезут быстрее — с 0.6 с темноты!)
 			int want = panic
 					? (pack.darkTicks >= 55 ? 3 : pack.darkTicks >= 30 ? 2 : pack.darkTicks >= 12 ? 1 : 0)
 					: (pack.darkTicks >= 85 ? 3 : pack.darkTicks >= 50 ? 2 : pack.darkTicks >= 22 ? 1 : 0);
-			while (pack.list.size() < want) {
-				Smiler ns = spawnSmiler(l, p, pack.list.size());
-				if (ns == null) break;
-				pack.list.add(ns);
+			if (pack.respawnCd == 0) {
+				while (pack.list.size() < want) {
+					Smiler ns = spawnSmiler(l, p, pack.list.size());
+					if (ns == null) break;
+					pack.list.add(ns);
+				}
 			}
 			Vec3 eye = p.getEyePosition();
 			var it = pack.list.iterator();
@@ -564,9 +569,14 @@ public final class Room4Power {
 						p.connection.send(new ClientboundSoundPacket(BuiltInRegistries.SOUND_EVENT.wrapAsHolder(ModSounds.ROOM4_SW_JUMPSCARE),
 								SoundSource.MASTER, p.getX(), p.getEyeY(), p.getZ(), 1f, 1.1f, l.getRandom().nextLong()));
 					}
-					p.hurtServer(l, l.damageSources().magic(), 6.5f);   // ~3.25 сердца (3 удара = смерть!)
-					sm.cd = 26;
-					l.sendParticles(new DustParticleOptions(0xF3EEDC, 1.2f), sm.pos.x, sm.pos.y - 0.2, sm.pos.z, 8, 0.3, 0.3, 0.3, 0.0);
+					p.hurtServer(l, l.damageSources().magic(), 5.0f);   // 2.5 сердца (ровно 4 удара = смерть!)
+					// После удара эта улыбака рассыпается, а новая появится чуть позже из темноты
+					l.sendParticles(new DustParticleOptions(0xF3EEDC, 1.5f), sm.pos.x, sm.pos.y - 0.2, sm.pos.z, 18, 0.4, 0.4, 0.4, 0.0);
+					l.sendParticles(ParticleTypes.WHITE_ASH, sm.pos.x, sm.pos.y - 0.2, sm.pos.z, 10, 0.35, 0.35, 0.35, 0.0);
+					live.remove(sm.d);
+					sm.d.discard();
+					it.remove();
+					pack.respawnCd = panic ? 26 : 36;
 				}
 			}
 		}

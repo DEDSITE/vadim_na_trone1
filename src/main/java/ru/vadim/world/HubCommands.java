@@ -258,6 +258,13 @@ public final class HubCommands {
 					Room4Final.debugResetRevive(Places.rooms(c.getSource().getServer()));
 					c.getSource().sendSuccess(() -> Component.literal("Возрождалки (головы тиммейтов) обновлены"), true);
 					return 1;
+				})).then(Commands.literal("panic").executes(c -> {
+					var l = Places.rooms(c.getSource().getServer());
+					for (int s = 0; s < 3; s++) Room4Power.power(l, s, true);
+					Room4Operator.activateAllMarksAndExit(l);
+					Room4Signal.forceUnlock(l);
+					c.getSource().sendSuccess(() -> Component.literal("Комната 4: всё активировано (щитки, метки, телефоны, лифт) — ЗАПУЩЕН PANIC-РЕЖИМ!"), true);
+					return 1;
 				})).then(Commands.literal("win").executes(c -> {
 					Room4Final.debugWin(Places.rooms(c.getSource().getServer()));
 					return 1;

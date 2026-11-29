@@ -417,6 +417,25 @@ public final class Room4Signal {
 		return state(server).unlocked;
 	}
 
+	/** Отладка (/vadim room4 panic): помечает телефоны прослушанными, открывает лифт и запускает панику! */
+	public static void forceUnlock(ServerLevel l) {
+		compute(l);
+		SState st = state(l.getServer());
+		ensureCode(st, l.getServer().overworld().getSeed());
+		for (int s = 0; s < 3; s++) {
+			st.heard.set(s, 1);
+			setPhoneLamp(l, s, false);
+		}
+		st.unlocked = true;
+		st.setDirty();
+		placeKeypad(l);
+		setLiftDoors(l, true);
+		l.playSound(null, keypadPos, SoundEvents.IRON_DOOR_OPEN, SoundSource.BLOCKS, 1f, 0.85f);
+		l.playSound(null, Room4.LIFT.x, Room4.LIFT.y + 2.0, Room4.LIFT.z, ModSounds.ROOM4_ALARM, SoundSource.BLOCKS, 1.0f, 1.0f);
+		Room4Final.onLiftUnlocked(l);
+		for (ServerPlayer o : l.players()) if (Room4Power.in(o)) Room4Power.timed(o, H_EXIT_OPEN, 120);
+	}
+
 	public static String debug(MinecraftServer server) {
 		ServerLevel l = Places.rooms(server);
 		if (l == null) return "";

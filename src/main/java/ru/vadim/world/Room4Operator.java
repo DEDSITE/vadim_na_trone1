@@ -702,6 +702,23 @@ public final class Room4Operator {
 		st.setDirty();
 	}
 
+	/** Отладка (/vadim room4 panic): активирует все скрытые стрелки, проявляет выход-лифт и заряжает камеру. */
+	public static void activateAllMarksAndExit(ServerLevel l) {
+		compute(l);
+		OState st = state(l.getServer());
+		for (int i = 0; i < markSpots.size(); i++) {
+			if (!st.litMarks.contains(i)) {
+				st.litMarks.add(i);
+				Entity[] old = markEnt.remove(i);
+				if (old != null) for (Entity e : old) if (e != null) { live.remove(e); e.discard(); }
+				spawnMark(l, i, true);
+			}
+		}
+		st.battery = MAX_BATTERY;
+		st.setDirty();
+		revealExit(l);
+	}
+
 	public static String debug(MinecraftServer server) {
 		OState st = state(server);
 		return "оператор: выход найден=" + st.exitFound + ", меток активировано=" + st.litMarks.size() + "/" + (markSpots == null ? 0 : markSpots.size())
