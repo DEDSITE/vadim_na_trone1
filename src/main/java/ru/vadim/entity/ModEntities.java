@@ -42,6 +42,12 @@ public final class ModEntities {
 					.sized(0.8f, 2.3f).clientTrackingRange(16).noSummon().fireImmune()
 					.build(ResourceKey.create(Registries.ENTITY_TYPE, VadimNaTrone.id("skinwalker"))));
 
+	/** Комната 5 «Казино Вадима»: живой NPC-крупье / кассир / бармен. */
+	public static final EntityType<CroupierEntity> CROUPIER = Registry.register(BuiltInRegistries.ENTITY_TYPE, VadimNaTrone.id("croupier"),
+			EntityType.Builder.<CroupierEntity>of(CroupierEntity::new, MobCategory.MISC)
+					.sized(0.6f, 1.8f).clientTrackingRange(16).noSummon().fireImmune()
+					.build(ResourceKey.create(Registries.ENTITY_TYPE, VadimNaTrone.id("croupier"))));
+
 	private ModEntities() {}
 
 	public static void init() {
@@ -49,5 +55,6 @@ public final class ModEntities {
 		FabricDefaultAttributeRegistry.register(GOVNOZAVR, GovnozavrEntity.attributes());
 		FabricDefaultAttributeRegistry.register(ROCKET_SKELETON, net.minecraft.world.entity.monster.skeleton.AbstractSkeleton.createAttributes());
 		FabricDefaultAttributeRegistry.register(SKINWALKER, SkinwalkerEntity.attributes());
+		FabricDefaultAttributeRegistry.register(CROUPIER, CroupierEntity.attributes());
 	}
 }

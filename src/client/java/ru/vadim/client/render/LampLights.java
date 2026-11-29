@@ -31,6 +31,7 @@ public final class LampLights {
 		if (b == ru.vadim.block.ZavodBlocks.TUBE) return st.getValue(ru.vadim.block.ZavodBlocks.Tube.LIT) ? 4 : 0;
 		var id = BuiltInRegistries.BLOCK.getKey(b);
 		String path = id.getPath();
+		if (path.contains("chandelier")) return 1;
 		if (path.equals("tavern_lantern") || path.equals("chain_lantern") || path.equals("lantern")) {
 			return st.hasProperty(BlockStateProperties.HANGING) && st.getValue(BlockStateProperties.HANGING) ? 1 : 0;
 		}

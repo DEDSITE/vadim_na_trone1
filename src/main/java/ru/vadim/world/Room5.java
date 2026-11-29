@@ -9,12 +9,14 @@ import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.event.player.UseEntityCallback;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.ChatFormatting;
+import net.minecraft.commands.arguments.blocks.BlockStateParser;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.particles.DustParticleOptions;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.game.ClientboundSoundPacket;
 import net.minecraft.server.MinecraftServer;
@@ -51,6 +53,8 @@ import org.joml.Vector3f;
 import ru.vadim.VadimNaTrone;
 import ru.vadim.block.ModBlocks;
 import ru.vadim.block.Room5Blocks;
+import ru.vadim.entity.CroupierEntity;
+import ru.vadim.entity.ModEntities;
 import ru.vadim.item.ModItems;
 import ru.vadim.net.HubPayloads;
 import ru.vadim.sound.ModSounds;
@@ -65,13 +69,13 @@ import java.util.Set;
 import java.util.UUID;
 
 /**
- * Комната 5 «Казино Вадима» (этап 8):
- * Один роскошный зал 45×45×12 (x 400..444, z −22..22, пол 63, потолок 75, купол 78):
- *  - Бордово-золотой ковёр, мраморные колонны с золотом, гигантская люстра, фиолетовый неон, гирлянды, корона Вадима, гигантские кости, бар.
- *  - Центральный подиум «БАНК ВАДИМА» (цель $10 000): внесение фишек, «Кредит кровью» (−3♥ = +$500), выкуп погибшего друга (−$500).
- *  - Вариант A напряжения: каждые 90 с аренда зала (−$300 из банка) + случайный ивент Вадима (Золотая минута ×2, Горячие утки ×5, Сбой проводки, Золотая фишка в зале).
- *  - 4 игры (в Room5Games): Слот-машины (4 шт.), Блэкджек 21 (2 стола + кооп-подглядывание), Колесо Фортуны (3D), Гонки уточек (4 дорожки).
- *  - После $10 000 открывается Золотой Сейф на юге → заглушка «КОМНАТА 6».
+ * Комната 5 «Казино Вадима» (этап 8 — визуальная переработка с мебелью/светом Macaw's, кастомными 3D-моделями и NPC):
+ * Зал 45×45×12 (x 400..444, z −22..22, пол 63, потолок 75, купол 78):
+ *  - Одобренные Димой полы (бордово-золотой и сине-золотой ковёр), мраморные колонны, бархатные красные шторы,
+ *    золотые люстры Macaw's на цепях прямо от балок купола, настенные гирлянды, VIP-лаунжи с диванами и столиками,
+ *    4 колонки по углам (играет джаз из колонок, как в баре) и пылинки в воздухе!
+ *  - В центре: восьмиугольная VIP-Касса «БАНК ВАДИМА» со стойкой dark_oak_counter, золотой решёткой,
+ *    живым NPC-Кассиром, 3D-чашей «Кредит кровью» слева и 3D-звонком «Выкуп друга» справа.
  */
 public final class Room5 {
 	public static final int X0 = 400, X1 = 444, Z0 = -22, Z1 = 22;
@@ -82,7 +86,7 @@ public final class Room5 {
 
 	public static final int GOAL = 10_000;
 	public static final int START_MONEY = 500;
-	public static final int TAX_PERIOD = 1800; // 90 секунд между арендой и ивентами Вадима
+	public static final int TAX_PERIOD = 1800; // 90 секунд
 	public static final int TAX_AMOUNT = 300;
 	public static final int EV_NONE = 0, EV_GOLD_SLOTS = 1, EV_HOT_DUCKS = 2, EV_BLACKOUT = 3, EV_GOLD_CHIP = 4;
 
@@ -115,13 +119,39 @@ public final class Room5 {
 
 	public static int activeEvent() { return activeEvent; }
 	public static boolean hasLuck(UUID id, MinecraftServer server) { return luckUntil.getOrDefault(id, 0L) > server.getTickCount(); }
-	public static boolean isBlackoutFlicker() { return activeEvent == EV_BLACKOUT; }
+
+	// ======================================================================= хелпер для блоков Macaw's (как в Bar.java)
+
+	static BlockState bs(ServerLevel l, String spec, String fallback) {
+		BlockState s = parseBlock(l, spec);
+		if (s == null && fallback != null) s = parseBlock(l, fallback);
+		return s != null ? s : Blocks.AIR.defaultBlockState();
+	}
+
+	private static BlockState parseBlock(ServerLevel l, String spec) {
+		try {
+			return BlockStateParser.parseForBlock(l.holderLookup(Registries.BLOCK), spec, false).blockState();
+		} catch (Exception e) {
+			return null;
+		}
+	}
+
+	private static void set(ServerLevel l, int x, int y, int z, BlockState st) {
+		l.setBlock(new BlockPos(x, y, z), st, Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE);
+	}
+
+	private static void setShaped(ServerLevel l, List<BlockPos> reshape, int x, int y, int z, BlockState st) {
+		set(l, x, y, z, st);
+		reshape.add(new BlockPos(x, y, z));
+	}
 
 	// ======================================================================= постройка зала 45×45
 
 	public static void build(ServerLevel l) {
 		long t0 = System.currentTimeMillis();
 		clearEntities(l);
+		List<BlockPos> reshape = new ArrayList<>();
+
 		BlockState air = Blocks.AIR.defaultBlockState();
 		BlockState black = Blocks.BLACK_CONCRETE.defaultBlockState();
 		BlockState carpet = Room5Blocks.CARPET.defaultBlockState();
@@ -134,10 +164,15 @@ public final class Room5 {
 		BlockState quartz = Blocks.QUARTZ_PILLAR.defaultBlockState();
 		BlockState smoothQ = Blocks.SMOOTH_QUARTZ.defaultBlockState();
 		BlockState darkOak = Blocks.DARK_OAK_PLANKS.defaultBlockState();
-		BlockState redCarpet = Blocks.RED_CARPET.defaultBlockState();
+		BlockState darkLog = Blocks.STRIPPED_DARK_OAK_LOG.defaultBlockState();
 		BlockState purpConc = Blocks.PURPLE_CONCRETE.defaultBlockState();
+		BlockState goldChain = bs(l, "mcwlights:golden_chain[axis=y]", "minecraft:iron_chain");
+		BlockState goldChand = bs(l, "mcwlights:golden_chandelier", "minecraft:lantern[hanging=true]");
+		BlockState smallChand = bs(l, "mcwlights:copper_small_chandelier", "minecraft:lantern[hanging=true]");
+		BlockState candle3 = bs(l, "mcwlights:golden_triple_candle_holder", "minecraft:candle[candles=3,lit=true]");
+		BlockState tavernLamp = bs(l, "mcwlights:tavern_lantern[hanging=true]", "minecraft:lantern[hanging=true]");
 
-		// 1. Очистка и внешняя коробка 45×45 (с запасом до купола y=79)
+		// 1. Внешняя оболочка 45×45, одобренные полы и кессонный потолок с куполом
 		for (int x = X0 - 1; x <= X1 + 1; x++) {
 			for (int z = Z0 - 1; z <= Z1 + 1; z++) {
 				boolean border = x < X0 || x > X1 || z < Z0 || z > Z1;
@@ -147,7 +182,7 @@ public final class Room5 {
 					for (int y = FLOOR; y <= DOME; y++) set(l, x, y, z, black);
 					continue;
 				}
-				// Пол: роскошный бордово-золотой ковёр + синие игровые зоны + красная дорожка
+				// Полы (одобрены Димой — оставляем!)
 				boolean inSlots = x <= X0 + 8 && z >= -14 && z <= 14;
 				boolean inBj = x >= X1 - 9 && z >= -14 && z <= 14;
 				boolean inWheel = x <= CX - 7 && z >= 10;
@@ -155,10 +190,9 @@ public final class Room5 {
 				boolean runner = Math.abs(x - CX) <= 2;
 				BlockState fl = runner ? Blocks.RED_WOOL.defaultBlockState()
 						: (inSlots || inBj || inWheel || inDuck) ? carpetAlt : carpet;
-				if (Math.abs(x - CX) == 3) fl = gold; // золотая окантовка центральной дорожки
+				if (Math.abs(x - CX) == 3) fl = gold;
 				set(l, x, FLOOR, z, fl);
 
-				// Воздух внутри + стены по периметру
 				boolean isWall = x == X0 || x == X1 || z == Z0 || z == Z1;
 				double distC = Math.hypot(x - CX, z - CZ);
 				int ceilY = distC <= 13.5 ? DOME : CEIL;
@@ -171,48 +205,54 @@ public final class Room5 {
 					} else if (y < ceilY) {
 						set(l, x, y, z, air);
 					} else if (y == ceilY) {
-						if (distC <= 13.5 && distC >= 11.2) set(l, x, y, z, neonP);
-						else if (distC <= 7.2 && distC >= 5.6) set(l, x, y, z, neonG);
-						else if (distC <= 13.5) set(l, x, y, z, ((x + z) & 1) == 0 ? purpConc : Blocks.POLISHED_BLACKSTONE.defaultBlockState());
-						else set(l, x, y, z, ((x % 4 == 0 && z % 4 == 0) ? neonP : Blocks.POLISHED_BLACKSTONE.defaultBlockState()));
+						// Купол: фиолетовая неоновая полоса по кромке, золотой кант и тёмное дерево/обсидиан
+						if (distC <= 13.5 && distC >= 11.4) set(l, x, y, z, neonP);
+						else if (distC <= 6.8 && distC >= 5.5) set(l, x, y, z, neonG);
+						else if (distC <= 13.5) set(l, x, y, z, (x == CX || z == CZ) ? darkOak : purpConc);
+						else {
+							boolean beam = ((x - X0) % 7 == 0) || ((z - Z0) % 7 == 0);
+							set(l, x, y, z, beam ? darkOak : Blocks.POLISHED_BLACKSTONE.defaultBlockState());
+						}
 					} else {
 						set(l, x, y, z, black);
 					}
 				}
-				// Стена перехода купола (кольцо r ≈ 13.5 на y 75..77)
+				// Стена перехода купола (y 75..77)
 				if (!isWall && distC > 12.6 && distC <= 14.3) {
 					for (int y = CEIL; y < DOME; y++) set(l, x, y, z, y == CEIL ? neonP : smoothQ);
 				}
 			}
 		}
 
-		// 2. Огромная многоярусная золотая люстра в центре купола (y 71..78, как на рефе 2!)
-		for (int y = 73; y <= DOME; y++) set(l, CX, y, CZ, Blocks.IRON_CHAIN.defaultBlockState());
-		// Верхний ярус r=4 (y=74), средний r=3 (y=73), нижний r=1.5 (y=72)
-		for (int dx = -4; dx <= 4; dx++) for (int dz = -4; dz <= 4; dz++) {
-			double d = Math.hypot(dx, dz);
-			if (d <= 4.3 && d >= 3.1) {
-				set(l, CX + dx, 74, CZ + dz, (dx + dz) % 2 == 0 ? neonG : gold);
-				if ((dx + dz) % 2 == 0) set(l, CX + dx, 73, CZ + dz, Blocks.END_ROD.defaultBlockState());
-			}
-			if (d <= 2.9 && d >= 1.8) {
-				set(l, CX + dx, 73, CZ + dz, neonG);
-				set(l, CX + dx, 72, CZ + dz, Blocks.LANTERN.defaultBlockState().setValue(LanternBlock.HANGING, true));
-			}
-			if (d <= 1.5) {
-				set(l, CX + dx, 72, CZ + dz, Blocks.GLOWSTONE.defaultBlockState());
-			}
+		// 2. Потолочные балки под куполом и НАСТОЯЩИЕ люстры Macaw's НА ЗОЛОТЫХ ЦЕПЯХ (ничего не висит в воздухе!)
+		for (int d = -12; d <= 12; d++) {
+			set(l, CX + d, DOME - 1, CZ, darkOak);
+			set(l, CX, DOME - 1, CZ + d, darkOak);
 		}
-		set(l, CX, 71, CZ, Blocks.END_ROD.defaultBlockState());
-		// Ровный тёплый свет по всему залу 45×45
-		for (int gx = X0 + 5; gx <= X1 - 5; gx += 7) {
-			for (int gz = Z0 + 5; gz <= Z1 - 5; gz += 7) {
-				set(l, gx, 72, gz, Blocks.LIGHT.defaultBlockState().setValue(LightBlock.LEVEL, 15));
-				set(l, gx, 67, gz, Blocks.LIGHT.defaultBlockState().setValue(LightBlock.LEVEL, 13));
+		// Главная центральная люстра (золотая цепь с потолка y=77 до 73 -> золотая люстра Macaw's на 72)
+		for (int y = 73; y <= DOME - 1; y++) set(l, CX, y, CZ, goldChain);
+		set(l, CX, 72, CZ, goldChand);
+		// 4 симметричные люстры вокруг купола (цепь от y=77 до 74 -> люстра на 73)
+		for (int[] off : new int[][]{{-6, -6}, {6, -6}, {-6, 6}, {6, 6}}) {
+			for (int y = 74; y <= DOME - 1; y++) set(l, CX + off[0], y, CZ + off[1], goldChain);
+			set(l, CX + off[0], 73, CZ + off[1], goldChand);
+		}
+		// 4 люстры в основных крыльях зала (цепь от потолка y=74 до 73 -> люстра на 72)
+		for (int[] off : new int[][]{{-14, -14}, {14, -14}, {-14, 14}, {14, 14}, {-15, 0}, {15, 0}}) {
+			set(l, CX + off[0], CEIL - 1, CZ + off[1], goldChain);
+			set(l, CX + off[0], CEIL - 2, CZ + off[1], goldChain);
+			set(l, CX + off[0], CEIL - 3, CZ + off[1], smallChand);
+		}
+
+		// Ровный тёплый невидимый свет по всему залу 45×45
+		for (int gx = X0 + 4; gx <= X1 - 4; gx += 6) {
+			for (int gz = Z0 + 4; gz <= Z1 - 4; gz += 6) {
+				set(l, gx, 71, gz, Blocks.LIGHT.defaultBlockState().setValue(LightBlock.LEVEL, 15));
+				set(l, gx, 67, gz, Blocks.LIGHT.defaultBlockState().setValue(LightBlock.LEVEL, 14));
 			}
 		}
 
-		// 3. 8 мраморных колонн с золотыми капителями и гирляндами по кругу зала
+		// 3. 8 мраморных колонн с золотыми капителями + настенные золотые подсвечники Macaw's
 		int[][] pillars = {
 				{CX - 11, CZ - 11}, {CX + 11, CZ - 11}, {CX - 11, CZ + 11}, {CX + 11, CZ + 11},
 				{CX - 11, CZ}, {CX + 11, CZ}, {CX, CZ - 12}, {CX, CZ + 12}
@@ -222,70 +262,107 @@ public final class Room5 {
 			set(l, px, FLOOR + 1, pz, gold);
 			for (int y = FLOOR + 2; y <= CEIL - 2; y++) set(l, px, y, pz, quartz);
 			set(l, px, CEIL - 1, pz, gold);
-			// Тёплый фонарь на кронштейне колонны
-			int lx = px < CX ? px + 1 : px > CX ? px - 1 : px;
-			int lz = pz < CZ ? pz + 1 : pz > CZ ? pz - 1 : pz;
-			set(l, lx, FLOOR + 4, lz, Blocks.LANTERN.defaultBlockState().setValue(LanternBlock.HANGING, true));
-		}
-		// Гирлянды вдоль верхних пролётов
-		for (int x = CX - 10; x <= CX + 10; x++) {
-			if (x == CX) continue;
-			set(l, x, CEIL - 2, CZ - 11, ModBlocks.GARLAND.defaultBlockState());
-			set(l, x, CEIL - 2, CZ + 11, ModBlocks.GARLAND.defaultBlockState());
-		}
-		for (int z = CZ - 10; z <= CZ + 10; z++) {
-			if (z == CZ) continue;
-			set(l, CX - 11, CEIL - 2, z, ModBlocks.GARLAND.defaultBlockState());
-			set(l, CX + 11, CEIL - 2, z, ModBlocks.GARLAND.defaultBlockState());
+			// Настенные золотые бра на колоннах (прилегают к колонне, НЕ висят в воздухе!)
+			set(l, px, FLOOR + 5, pz - 1, bs(l, "mcwlights:golden_wall_candle_holder[facing=north]", "minecraft:wall_torch[facing=north]"));
+			set(l, px, FLOOR + 5, pz + 1, bs(l, "mcwlights:golden_wall_candle_holder[facing=south]", "minecraft:wall_torch[facing=south]"));
 		}
 
-		// 4. Центральный возвышенный VIP-подиум «БАНК ВАДИМА» (x 418..426, z −4..4)
+		// 4. ГИРЛЯНДЫ СТРОГО НА СТЕНАХ + БАРХАТНЫЕ КРАСНЫЕ ШТОРЫ (mcwwindows:red_curtain + mcwholidays:string_lights)
+		BlockState strSouth = bs(l, "mcwholidays:yellow_string_lights[facing=south,twinkle=true]", "minecraft:air");
+		BlockState strNorth = bs(l, "mcwholidays:yellow_string_lights[facing=north,twinkle=true]", "minecraft:air");
+		BlockState strEast = bs(l, "mcwholidays:yellow_string_lights[facing=east,twinkle=true]", "minecraft:air");
+		BlockState strWest = bs(l, "mcwholidays:yellow_string_lights[facing=west,twinkle=true]", "minecraft:air");
+		for (int x = X0 + 2; x <= X1 - 2; x++) {
+			set(l, x, CEIL - 2, Z0 + 1, strSouth);
+			set(l, x, CEIL - 2, Z1 - 1, strNorth);
+		}
+		for (int z = Z0 + 2; z <= Z1 - 2; z++) {
+			set(l, X0 + 1, CEIL - 2, z, strEast);
+			set(l, X1 - 1, CEIL - 2, z, strWest);
+		}
+		// Бархатные красные шторы вдоль всех 4 стен (на золотых карнизах!)
+		for (int x : new int[]{X0 + 4, X0 + 15, X1 - 15, X1 - 4}) {
+			placeCurtain(l, x, Z0 + 1, "south");
+			placeCurtain(l, x, Z1 - 1, "north");
+		}
+		for (int z : new int[]{Z0 + 6, Z1 - 6}) {
+			placeCurtain(l, X0 + 1, z, "east");
+			placeCurtain(l, X1 - 1, z, "west");
+		}
+
+		// 5. 4 КОЛОНКИ (ModBlocks.SPEAKER) по углам зала — из них позиционно играет джаз (как в Баре Тимофея!)
+		set(l, X0 + 1, FLOOR + 6, Z0 + 1, ModBlocks.SPEAKER.defaultBlockState().setValue(ModBlocks.Facing.FACING, Direction.SOUTH));
+		set(l, X1 - 1, FLOOR + 6, Z0 + 1, ModBlocks.SPEAKER.defaultBlockState().setValue(ModBlocks.Facing.FACING, Direction.SOUTH));
+		set(l, X0 + 1, FLOOR + 6, Z1 - 1, ModBlocks.SPEAKER.defaultBlockState().setValue(ModBlocks.Facing.FACING, Direction.NORTH));
+		set(l, X1 - 1, FLOOR + 6, Z1 - 1, ModBlocks.SPEAKER.defaultBlockState().setValue(ModBlocks.Facing.FACING, Direction.NORTH));
+
+		// 6. Центральный ВОСЬМИУГОЛЬНЫЙ VIP-ПОДИУМ «БАНК ВАДИМА» с реальной кассовой стойкой Macaw's!
 		for (int x = CX - 4; x <= CX + 4; x++) {
 			for (int z = CZ - 4; z <= CZ + 4; z++) {
-				boolean edge = Math.abs(x - CX) == 4 || Math.abs(z - CZ) == 4;
-				set(l, x, FLOOR + 1, z, edge ? gold : smoothQ);
-				if (edge && Math.abs(x - CX) == 4 && Math.abs(z - CZ) == 4) {
-					set(l, x, FLOOR + 2, z, gold);
-					set(l, x, FLOOR + 3, z, Blocks.LANTERN.defaultBlockState());
+				int manh = Math.abs(x - CX) + Math.abs(z - CZ);
+				if (manh > 7) continue; // скруглённые углы — восьмиугольник!
+				boolean rim = Math.abs(x - CX) == 4 || Math.abs(z - CZ) == 4 || manh == 7;
+				set(l, x, FLOOR + 1, z, rim ? gold : Blocks.RED_WOOL.defaultBlockState());
+				if (manh == 7) {
+					// Золотые тумбы с канделябрами по углам восьмиугольника
+					set(l, x, FLOOR + 2, z, darkLog);
+					set(l, x, FLOOR + 3, z, candle3);
 				}
 			}
 		}
-		// Ступеньки на подиум с 4 сторон
+		// 4 парадные лестницы на подиум
 		for (int d = -1; d <= 1; d++) {
 			set(l, CX + d, FLOOR + 1, CZ - 5, Blocks.SMOOTH_QUARTZ_STAIRS.defaultBlockState().setValue(StairBlock.FACING, Direction.SOUTH));
 			set(l, CX + d, FLOOR + 1, CZ + 5, Blocks.SMOOTH_QUARTZ_STAIRS.defaultBlockState().setValue(StairBlock.FACING, Direction.NORTH));
 			set(l, CX - 5, FLOOR + 1, CZ + d, Blocks.SMOOTH_QUARTZ_STAIRS.defaultBlockState().setValue(StairBlock.FACING, Direction.EAST));
 			set(l, CX + 5, FLOOR + 1, CZ + d, Blocks.SMOOTH_QUARTZ_STAIRS.defaultBlockState().setValue(StairBlock.FACING, Direction.WEST));
 		}
-		// Стойки на подиуме: центр — Сейф Банка (золотой), запад подиума — Кредит кровью (красный), восток подиума — Выкуп друга (изумрудный)
-		set(l, CX, FLOOR + 2, CZ, gold);
-		set(l, CX, FLOOR + 3, CZ, neonG);
-		set(l, CX - 2, FLOOR + 2, CZ, Blocks.RED_NETHER_BRICKS.defaultBlockState());
-		set(l, CX - 2, FLOOR + 3, CZ, Blocks.REDSTONE_BLOCK.defaultBlockState());
-		set(l, CX + 2, FLOOR + 2, CZ, Blocks.EMERALD_BLOCK.defaultBlockState());
-		set(l, CX + 2, FLOOR + 3, CZ, Blocks.BEACON.defaultBlockState());
+		// Настоящая кассовая будка Банка (П-образная стойка dark_oak_counter + решётка кассы + козырёк на столбиках)
+		for (int x = CX - 1; x <= CX + 1; x++) {
+			setShaped(l, reshape, x, FLOOR + 2, CZ - 1, bs(l, "mcwfurnitures:dark_oak_counter[facing=south]", "minecraft:dark_oak_planks"));
+			setShaped(l, reshape, x, FLOOR + 2, CZ + 1, bs(l, "mcwfurnitures:dark_oak_counter[facing=north]", "minecraft:dark_oak_planks"));
+			set(l, x, FLOOR + 4, CZ - 1, darkOak);
+			set(l, x, FLOOR + 4, CZ + 1, darkOak);
+			set(l, x, FLOOR + 4, CZ, neonG);
+		}
+		set(l, CX - 1, FLOOR + 3, CZ - 1, Blocks.IRON_BARS.defaultBlockState());
+		set(l, CX + 1, FLOOR + 3, CZ - 1, Blocks.IRON_BARS.defaultBlockState());
+		set(l, CX - 1, FLOOR + 3, CZ + 1, Blocks.IRON_BARS.defaultBlockState());
+		set(l, CX + 1, FLOOR + 3, CZ + 1, Blocks.IRON_BARS.defaultBlockState());
+		// Слева на подиуме: столик для 3D-чаши «Кредит кровью»; справа: столик для 3D-звонка «Выкуп друга»
+		setShaped(l, reshape, CX - 3, FLOOR + 2, CZ, bs(l, "mcwfurnitures:dark_oak_end_table", "minecraft:dark_oak_planks"));
+		setShaped(l, reshape, CX + 3, FLOOR + 2, CZ, bs(l, "mcwfurnitures:dark_oak_end_table", "minecraft:dark_oak_planks"));
 
-		// 5. Бар «У Вадима» на северо-западе (x 403..413, z −20..−16)
+		// 7. Бар «У Вадима» на северо-западе — настоящая мебель Macaw's, бутылки и фонари на балке!
 		for (int x = X0 + 3; x <= X0 + 13; x++) {
-			set(l, x, FLOOR + 1, Z0 + 5, darkOak);
-			set(l, x, FLOOR + 2, Z0 + 5, Blocks.SMOOTH_QUARTZ_SLAB.defaultBlockState());
-			if (x % 3 == 0) set(l, x, FLOOR + 1, Z0 + 7, Blocks.OAK_FENCE.defaultBlockState());
-			if (x % 3 == 0) set(l, x, FLOOR + 2, Z0 + 7, redCarpet);
+			setShaped(l, reshape, x, FLOOR + 1, Z0 + 5, bs(l, "mcwfurnitures:dark_oak_counter[facing=south]", "minecraft:dark_oak_planks"));
+			setShaped(l, reshape, x, FLOOR + 1, Z0 + 1, bs(l, "mcwfurnitures:dark_oak_drawer_counter[facing=south]", "minecraft:dark_oak_planks"));
+			if (x % 2 == 0) set(l, x, FLOOR + 1, Z0 + 6, bs(l, "mcwfurnitures:dark_oak_stool_chair", "minecraft:dark_oak_stairs[facing=north]"));
+			if (x % 3 == 0) set(l, x, FLOOR + 2, Z0 + 1, bs(l, "mcwholidays:three_potions[facing=south]", "minecraft:candle[candles=2,lit=true]"));
+			// Балка над стойкой + подвесные фонари (крепятся к балке, НЕ висят в воздухе!)
+			set(l, x, FLOOR + 5, Z0 + 5, darkOak);
 		}
-		set(l, X0 + 8, FLOOR + 2, Z0 + 5, Blocks.BREWING_STAND.defaultBlockState());
-		set(l, X0 + 5, FLOOR + 2, Z0 + 5, Blocks.LANTERN.defaultBlockState());
-		set(l, X0 + 11, FLOOR + 2, Z0 + 5, Blocks.LANTERN.defaultBlockState());
-		// Полка бутылок сзади бара
-		for (int x = X0 + 4; x <= X0 + 12; x++) {
-			set(l, x, FLOOR + 3, Z0 + 1, darkOak);
-			if (x % 2 == 0) set(l, x, FLOOR + 4, Z0 + 1, Blocks.AMETHYST_CLUSTER.defaultBlockState());
+		for (int y = FLOOR + 2; y <= FLOOR + 5; y++) {
+			set(l, X0 + 3, y, Z0 + 5, darkLog);
+			set(l, X0 + 13, y, Z0 + 5, darkLog);
 		}
+		set(l, X0 + 6, FLOOR + 4, Z0 + 5, tavernLamp);
+		set(l, X0 + 10, FLOOR + 4, Z0 + 5, tavernLamp);
+		set(l, X0 + 8, FLOOR + 2, Z0 + 5, bs(l, "mcwholidays:pair_of_potions[facing=south]", "minecraft:brewing_stand"));
+		set(l, X0 + 5, FLOOR + 2, Z0 + 5, candle3);
+		set(l, X0 + 11, FLOOR + 2, Z0 + 5, candle3);
 
-		// 6. Гигантские игральные кости на северо-востоке (x 434..441, z −20..−14, как на рефе 2!)
-		buildGiantDie(l, X1 - 6, FLOOR + 1, Z0 + 4, Blocks.WHITE_CONCRETE.defaultBlockState(), Blocks.BLACK_CONCRETE.defaultBlockState());
-		buildGiantDie(l, X1 - 5, FLOOR + 4, Z0 + 5, Blocks.RED_CONCRETE.defaultBlockState(), Blocks.WHITE_CONCRETE.defaultBlockState());
+		// 8. 4 УЮТНЫЕ VIP-ЛАУНЖ ЗОНЫ с диванами Macaw's, кофейными столиками, креслами, свечами и бутылками!
+		buildLounge(l, reshape, CX - 8, CZ - 15, "south");
+		buildLounge(l, reshape, CX + 8, CZ - 15, "south");
+		buildLounge(l, reshape, X0 + 10, CZ, "east");
+		buildLounge(l, reshape, X1 - 10, CZ, "west");
 
-		// 7. Входной лифт-портал на севере (декоративная арка входа из Комнаты 4)
+		// 9. Гигантские игральные кости на северо-востоке (как на рефе 2!)
+		buildGiantDie(l, X1 - 7, FLOOR + 1, Z0 + 3, Blocks.WHITE_CONCRETE.defaultBlockState(), Blocks.BLACK_CONCRETE.defaultBlockState());
+		buildGiantDie(l, X1 - 6, FLOOR + 4, Z0 + 4, Blocks.RED_CONCRETE.defaultBlockState(), Blocks.WHITE_CONCRETE.defaultBlockState());
+
+		// 10. Северная парадная арка входа из Комнаты 4
 		for (int x = CX - 2; x <= CX + 2; x++) {
 			for (int y = FLOOR + 1; y <= FLOOR + 4; y++) {
 				if (Math.abs(x - CX) == 2 || y == FLOOR + 4) set(l, x, y, Z0, gold);
@@ -293,18 +370,56 @@ public final class Room5 {
 			}
 		}
 
-		// 8. Южный Золотой Сейф выхода (x 420..424, z = Z1) + коридор в заглушку Комнаты 6
+		// 11. Южный Золотой Сейф выхода + коридор в Комнату 6
 		buildVaultFrame(l, state(l.getServer()).won);
 		buildRoom6Stub(l);
 
-		// 9. Игры казино (слоты, блэкджек, колесо, гонки уточек)
-		Room5Games.buildStructures(l);
+		// 12. Конструкции 4 игр (с мебелью Macaw's!)
+		Room5Games.buildStructures(l, reshape);
 
-		// 10. Неоновые вывески и интерактивные стойки
+		// Подгоняем стыки всей мебели Macaw's (диваны, стойки, столики)
+		for (int pass = 0; pass < 2; pass++) {
+			for (BlockPos p : reshape) {
+				BlockState cur = l.getBlockState(p);
+				BlockState upd = Block.updateFromNeighbourShapes(cur, l, p);
+				if (upd != cur) l.setBlock(p, upd, Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE);
+			}
+		}
+
+		// 13. Неоновые вывески, живые NPC и 3D-модели игр
 		spawnDecorAndBank(l);
 		Room5Games.spawnEntities(l);
 
-		VadimNaTrone.LOG.info("[room5] Казино Вадима 45×45 построено за {} мс", System.currentTimeMillis() - t0);
+		VadimNaTrone.LOG.info("[room5] Роскошное Казино Вадима 45×45 построено за {} мс", System.currentTimeMillis() - t0);
+	}
+
+	private static void placeCurtain(ServerLevel l, int x, int z, String facing) {
+		BlockState rod = bs(l, "mcwwindows:golden_curtain_rod[facing=" + facing + "]", "minecraft:gold_block");
+		BlockState curt = bs(l, "mcwwindows:red_curtain[facing=" + facing + "]", "minecraft:red_wool");
+		set(l, x, FLOOR + 7, z, rod);
+		for (int y = FLOOR + 3; y <= FLOOR + 6; y++) set(l, x, y, z, curt);
+	}
+
+	private static void buildLounge(ServerLevel l, List<BlockPos> reshape, int cx, int cz, String facing) {
+		BlockState couch = bs(l, "mcwfurnitures:red_couch[facing=" + facing + "]", "minecraft:red_wool");
+		BlockState table = bs(l, "mcwfurnitures:dark_oak_coffee_table", "minecraft:dark_oak_slab");
+		BlockState pots = bs(l, "mcwholidays:three_potions[facing=" + facing + "]", "minecraft:candle[candles=2,lit=true]");
+		BlockState candle = bs(l, "mcwlights:golden_double_candle_holder", "minecraft:candle[candles=2,lit=true]");
+		if (facing.equals("south")) {
+			for (int dx = -1; dx <= 1; dx++) setShaped(l, reshape, cx + dx, FLOOR + 1, cz, couch);
+			setShaped(l, reshape, cx, FLOOR + 1, cz + 2, table);
+			set(l, cx, FLOOR + 2, cz + 2, pots);
+			setShaped(l, reshape, cx - 2, FLOOR + 1, cz + 1, bs(l, "mcwfurnitures:dark_oak_end_table", "minecraft:dark_oak_planks"));
+			set(l, cx - 2, FLOOR + 2, cz + 1, candle);
+		} else if (facing.equals("east")) {
+			for (int dz = -1; dz <= 1; dz++) setShaped(l, reshape, cx, FLOOR + 1, cz + dz, couch);
+			setShaped(l, reshape, cx + 2, FLOOR + 1, cz, table);
+			set(l, cx + 2, FLOOR + 2, cz, candle);
+		} else {
+			for (int dz = -1; dz <= 1; dz++) setShaped(l, reshape, cx, FLOOR + 1, cz + dz, couch);
+			setShaped(l, reshape, cx - 2, FLOOR + 1, cz, table);
+			set(l, cx - 2, FLOOR + 2, cz, pots);
+		}
 	}
 
 	private static void buildGiantDie(ServerLevel l, int x0, int y0, int z0, BlockState body, BlockState dot) {
@@ -334,7 +449,6 @@ public final class Room5 {
 		BlockState air = Blocks.AIR.defaultBlockState();
 		BlockState gray = Blocks.GRAY_CONCRETE.defaultBlockState();
 		BlockState smooth = Blocks.SMOOTH_STONE.defaultBlockState();
-		// Коридор от сейфа (z 23..29) к заглушке Комнаты 6 (z 29..39)
 		for (int z = Z1 + 2; z <= 29; z++) {
 			for (int x = CX - 2; x <= CX + 2; x++) {
 				for (int y = FLOOR; y <= FLOOR + 5; y++) {
@@ -364,11 +478,7 @@ public final class Room5 {
 		}
 	}
 
-	private static void set(ServerLevel l, int x, int y, int z, BlockState st) {
-		l.setBlock(new BlockPos(x, y, z), st, Block.UPDATE_CLIENTS);
-	}
-
-	// ======================================================================= дисплеи, неон и кнопки подиума
+	// ======================================================================= дисплеи, 3D-предметы подиума и живые NPC
 
 	public static void setup(ServerLevel l) {
 		clearEntities(l);
@@ -387,49 +497,18 @@ public final class Room5 {
 		stale.forEach(Entity::discard);
 	}
 
-	private static void spawnDecorAndBank(ServerLevel l) {
-		// Огромные неоновые вывески на стенах!
-		// 1. Корона Вадима — прямо над южным сейфом и ещё одна на северной стене у входа
-		spawnNeon(l, "room5_neon_crown", CX + 0.5, 70.6, Z1 - 0.12, 0f, 5.2f);
-		spawnNeon(l, "room5_neon_crown", X1 - 7.5, 70.2, Z0 + 0.15, 180f, 4.6f);
-		// 2. 777 СЛОТЫ — на западной стене
-		spawnNeon(l, "room5_neon_777", X0 + 0.15, 70.5, CZ + 0.5, -90f, 5.0f);
-		// 3. БЛЭКДЖЕК 21 — на восточной стене
-		spawnNeon(l, "room5_neon_bj", X1 - 0.15, 70.5, CZ + 0.5, 90f, 5.0f);
-		// 4. КОЛЕСО ФОРТУНЫ — над юго-западной сценой
-		spawnNeon(l, "room5_neon_wheel", X0 + 9.5, 71.2, Z1 - 0.15, 0f, 4.2f);
-		// 5. DUCK RACE — над юго-восточной ареной уточек
-		spawnNeon(l, "room5_neon_duck", X1 - 9.5, 71.2, Z1 - 0.15, 0f, 4.2f);
-
-		// Центральное табло Банка Вадима (вращается к игрокам — billboard VERTICAL)
-		bankBoard = spawnText(l, CX + 0.5, FLOOR + 5.3, CZ + 0.5, 1.55f, Display.BillboardConstraints.VERTICAL);
-		statusBoard = spawnText(l, CX + 0.5, FLOOR + 4.35, CZ + 0.5, 0.9f, Display.BillboardConstraints.VERTICAL);
-		updateBankBoard(l.getServer());
-
-		// Интерактивные стойки на центральном подиуме
-		spawnButton(l, BANK_BTN, CX + 0.5, FLOOR + 2.0, CZ + 0.5, 1.4f, 2.2f);
-		spawnLabel(l, CX + 0.5, FLOOR + 3.85, CZ + 0.5,
-				Component.literal("💰 БАНК ВАДИМА\n").withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD)
-						.append(Component.literal("ПКМ — внести $500 · Shift+ПКМ — $100").withStyle(ChatFormatting.GRAY)));
-
-		spawnButton(l, BLOOD_BTN, CX - 1.5, FLOOR + 2.0, CZ + 0.5, 1.3f, 2.0f);
-		spawnLabel(l, CX - 1.5, FLOOR + 3.85, CZ + 0.5,
-				Component.literal("🩸 КРЕДИТ КРОВЬЮ\n").withStyle(ChatFormatting.RED, ChatFormatting.BOLD)
-						.append(Component.literal("ПКМ: −3♥ → +$500").withStyle(ChatFormatting.YELLOW)));
-
-		spawnButton(l, REVIVE_BTN, CX + 2.5, FLOOR + 2.0, CZ + 0.5, 1.3f, 2.0f);
-		spawnLabel(l, CX + 2.5, FLOOR + 3.85, CZ + 0.5,
-				Component.literal("✨ ВЫКУП ДРУГА\n").withStyle(ChatFormatting.GREEN, ChatFormatting.BOLD)
-						.append(Component.literal("ПКМ: −$500 → воскресить").withStyle(ChatFormatting.GRAY)));
-
-		// Кнопка коктейля удачи на баре
-		spawnButton(l, BAR_BTN, X0 + 8.5, FLOOR + 1.5, Z0 + 5.5, 1.4f, 1.6f);
-		spawnLabel(l, X0 + 8.5, FLOOR + 3.4, Z0 + 5.5,
-				Component.literal("🍸 КОКТЕЙЛЬ УДАЧИ\n").withStyle(ChatFormatting.AQUA, ChatFormatting.BOLD)
-						.append(Component.literal("ПКМ: $150 → Удача + скорость 60 с").withStyle(ChatFormatting.GRAY)));
+	static CroupierEntity spawnCroupier(ServerLevel l, double x, double y, double z, float yawDeg) {
+		CroupierEntity c = ModEntities.CROUPIER.create(l, EntitySpawnReason.TRIGGERED);
+		if (c == null) return null;
+		c.setPos(x, y, z);
+		c.setHomeYaw(yawDeg);
+		c.addTag(TAG);
+		live.add(c);
+		l.addFreshEntity(c);
+		return c;
 	}
 
-	static Display.ItemDisplay spawnNeon(ServerLevel l, String modelId, double x, double y, double z, float yawDeg, float scale) {
+	static Display.ItemDisplay spawnModel(ServerLevel l, String modelId, double x, double y, double z, float yawDeg, float scale) {
 		Display.ItemDisplay d = EntityType.ITEM_DISPLAY.create(l, EntitySpawnReason.TRIGGERED);
 		if (d == null) return null;
 		ItemStack st = new ItemStack(Items.PAPER);
@@ -437,7 +516,7 @@ public final class Room5 {
 		d.setItemStack(st);
 		d.setItemTransform(ItemDisplayContext.NONE);
 		d.setBrightnessOverride(Brightness.FULL_BRIGHT);
-		d.setViewRange(2.5f);
+		d.setViewRange(3.0f);
 		d.setPos(x, y, z);
 		d.setTransformation(new Transformation(null, new Quaternionf().rotateY((float) Math.toRadians(yawDeg)), new Vector3f(scale), null));
 		d.addTag(TAG);
@@ -446,13 +525,58 @@ public final class Room5 {
 		return d;
 	}
 
+	private static void spawnDecorAndBank(ServerLevel l) {
+		// Неоновые вывески на стенах
+		spawnModel(l, "room5_neon_crown", CX + 0.5, 70.6, Z1 - 0.14, 0f, 5.0f);
+		spawnModel(l, "room5_neon_crown", X1 - 8.5, 70.2, Z0 + 0.16, 180f, 4.4f);
+		spawnModel(l, "room5_neon_777", X0 + 0.16, 70.4, CZ + 0.5, -90f, 4.8f);
+		spawnModel(l, "room5_neon_bj", X1 - 0.16, 70.4, CZ + 0.5, 90f, 4.8f);
+		spawnModel(l, "room5_neon_wheel", X0 + 10.5, 71.0, Z1 - 0.16, 0f, 4.2f);
+		spawnModel(l, "room5_neon_duck", X1 - 10.5, 71.0, Z1 - 0.16, 0f, 4.2f);
+
+		// Живой NPC-Кассир внутри центральной VIP-кассы Банка + NPC-Бармен за баром!
+		spawnCroupier(l, CX + 0.5, FLOOR + 2.0, CZ + 0.5, 180f);
+		spawnCroupier(l, X0 + 8.5, FLOOR + 1.0, Z0 + 3.5, 0f);
+
+		// Табло Банка Вадима прямо над козырьком кассы
+		bankBoard = spawnText(l, CX + 0.5, FLOOR + 6.0, CZ + 0.5, 1.35f, Display.BillboardConstraints.VERTICAL);
+		statusBoard = spawnText(l, CX + 0.5, FLOOR + 5.15, CZ + 0.5, 0.80f, Display.BillboardConstraints.VERTICAL);
+		updateBankBoard(l.getServer());
+
+		// Интеракции VIP-кассы (Банк, 3D-чаша Кредита кровью, 3D-звонок Выкупа)
+		spawnButton(l, BANK_BTN, CX + 0.5, FLOOR + 2.0, CZ + 0.5, 2.4f, 2.4f);
+		spawnLabel(l, CX + 0.5, FLOOR + 4.55, CZ + 0.5,
+				Component.literal("КАССА БАНКА\n").withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD)
+						.append(Component.literal("ПКМ: внести $500 · Shift: $100").withStyle(ChatFormatting.GRAY)));
+
+		// 3D-модель чаши «Кредит кровью» на столике слева
+		spawnModel(l, "room5_blood_chalice", CX - 2.5, FLOOR + 3.42, CZ + 0.5, 0f, 0.9f);
+		spawnButton(l, BLOOD_BTN, CX - 2.5, FLOOR + 2.0, CZ + 0.5, 1.3f, 2.0f);
+		spawnLabel(l, CX - 2.5, FLOOR + 4.35, CZ + 0.5,
+				Component.literal("КРЕДИТ КРОВЬЮ\n").withStyle(ChatFormatting.RED, ChatFormatting.BOLD)
+						.append(Component.literal("ПКМ: -3 сердца -> +$500").withStyle(ChatFormatting.YELLOW)));
+
+		// 3D-модель изумрудного звонка «Выкуп друга» на столике справа
+		spawnModel(l, "room5_revive_bell", CX + 3.5, FLOOR + 3.35, CZ + 0.5, 0f, 0.85f);
+		spawnButton(l, REVIVE_BTN, CX + 3.5, FLOOR + 2.0, CZ + 0.5, 1.3f, 2.0f);
+		spawnLabel(l, CX + 3.5, FLOOR + 4.35, CZ + 0.5,
+				Component.literal("ВЫКУП ДРУГА\n").withStyle(ChatFormatting.GREEN, ChatFormatting.BOLD)
+						.append(Component.literal("ПКМ: -$500 -> воскресить").withStyle(ChatFormatting.GRAY)));
+
+		// Коктейль удачи у бара
+		spawnButton(l, BAR_BTN, X0 + 8.5, FLOOR + 1.0, Z0 + 5.5, 1.8f, 1.8f);
+		spawnLabel(l, X0 + 8.5, FLOOR + 3.25, Z0 + 5.5,
+				Component.literal("БАР · КОКТЕЙЛЬ УДАЧИ\n").withStyle(ChatFormatting.AQUA, ChatFormatting.BOLD)
+						.append(Component.literal("ПКМ: $150 -> Удача + скорость 60с").withStyle(ChatFormatting.GRAY)));
+	}
+
 	static Display.TextDisplay spawnText(ServerLevel l, double x, double y, double z, float scale, Display.BillboardConstraints bb) {
 		Display.TextDisplay t = EntityType.TEXT_DISPLAY.create(l, EntitySpawnReason.TRIGGERED);
 		if (t == null) return null;
 		t.setPos(x, y, z);
 		t.setBillboardConstraints(bb);
 		t.setBrightnessOverride(Brightness.FULL_BRIGHT);
-		t.setBackgroundColor(0xAA0C0612);
+		t.setBackgroundColor(0x9912080A);
 		t.setViewRange(2.5f);
 		t.setTransformation(new Transformation(null, null, new Vector3f(scale), null));
 		t.addTag(TAG);
@@ -462,7 +586,7 @@ public final class Room5 {
 	}
 
 	static void spawnLabel(ServerLevel l, double x, double y, double z, Component txt) {
-		Display.TextDisplay t = spawnText(l, x, y, z, 0.72f, Display.BillboardConstraints.VERTICAL);
+		Display.TextDisplay t = spawnText(l, x, y, z, 0.65f, Display.BillboardConstraints.VERTICAL);
 		if (t != null) t.setText(txt);
 	}
 
@@ -500,7 +624,6 @@ public final class Room5 {
 			if (now - lastInteract.getOrDefault(sp.getUUID(), -10L) < 5) return InteractionResult.SUCCESS;
 			lastInteract.put(sp.getUUID(), now);
 
-			// Передача $200 фишками другу (ПКМ по игроку с фишками в руке)
 			if (entity instanceof ServerPlayer target && sp.getMainHandItem().is(ModItems.CHIP) && !target.isSpectator()) {
 				giveMoneyToFriend((ServerLevel) level, sp, target);
 				return InteractionResult.SUCCESS;
@@ -614,8 +737,8 @@ public final class Room5 {
 		addMoney(l.getServer(), p.getUUID(), 500);
 		l.playSound(null, p.getX(), p.getY(), p.getZ(), SoundEvents.WITHER_HURT, SoundSource.PLAYERS, 0.7f, 0.7f);
 		l.sendParticles(new DustParticleOptions(0xDC2626, 1.5f), p.getX(), p.getY() + 1.0, p.getZ(), 24, 0.4, 0.5, 0.4, 0.05);
-		p.displayClientMessage(Component.literal("🩸 Кредит кровью: −3♥ → +$500 фишек!").withStyle(ChatFormatting.RED, ChatFormatting.BOLD), true);
-		p.hurtServer(l, l.damageSources().magic(), 6.0f); // 3 сердца (может убить, если ХП ≤ 6!)
+		p.displayClientMessage(Component.literal("Кредит кровью: -3 сердца -> +$500 фишек!").withStyle(ChatFormatting.RED, ChatFormatting.BOLD), true);
+		p.hurtServer(l, l.damageSources().magic(), 6.0f);
 	}
 
 	private static void buyRevive(ServerLevel l, ServerPlayer p) {
@@ -649,7 +772,7 @@ public final class Room5 {
 		luckUntil.put(p.getUUID(), l.getServer().getTickCount() + 1200L);
 		p.addEffect(new MobEffectInstance(MobEffects.SPEED, 1200, 0, false, false));
 		l.playSound(null, p.getX(), p.getY(), p.getZ(), SoundEvents.GENERIC_DRINK.value(), SoundSource.PLAYERS, 0.9f, 1.1f);
-		p.displayClientMessage(Component.literal("🍸 Коктейль Удачи! +шанс выигрыша и скорость на 60 с!").withStyle(ChatFormatting.AQUA, ChatFormatting.BOLD), true);
+		p.displayClientMessage(Component.literal("Коктейль Удачи! +шанс выигрыша и скорость на 60 с!").withStyle(ChatFormatting.AQUA, ChatFormatting.BOLD), true);
 	}
 
 	private static void onDeath(ServerPlayer p) {
@@ -678,7 +801,7 @@ public final class Room5 {
 		clearGoldChip();
 		buildVaultFrame(l, true);
 		updateBankBoard(l.getServer());
-		notifyAll(l, "★ БАНК СОБРАН! ЗОЛОТОЙ СЕЙФ НА ЮГЕ ОТКРЫТ! ★");
+		notifyAll(l, "БАНК СОБРАН! ЗОЛОТОЙ СЕЙФ НА ЮГЕ ОТКРЫТ!");
 		for (ServerPlayer p : playersInRoom5(l)) {
 			p.connection.send(new ClientboundSoundPacket(BuiltInRegistries.SOUND_EVENT.wrapAsHolder(SoundEvents.UI_TOAST_CHALLENGE_COMPLETE),
 					SoundSource.MASTER, p.getX(), p.getEyeY(), p.getZ(), 1.0f, 1.0f, l.getRandom().nextLong()));
@@ -692,7 +815,6 @@ public final class Room5 {
 		CState st = state(l.getServer());
 		if (st.won) return;
 		Random r = new Random();
-		// Аренда зала −$300 (если есть деньги в банке)
 		if (forced < 0 && st.bank > 0) {
 			int take = Math.min(st.bank, TAX_AMOUNT);
 			st.bank -= take;
@@ -703,21 +825,21 @@ public final class Room5 {
 		activeEvent = ev;
 		clearGoldChip();
 		if (ev == EV_GOLD_SLOTS) {
-			eventTicks = 800; // 40 с
-			notifyAll(l, "★ ЗОЛОТАЯ МИНУТА: ВСЕ СЛОТЫ ПЛАТЯТ ×2! ★");
+			eventTicks = 800;
+			notifyAll(l, "ЗОЛОТАЯ МИНУТА: ВСЕ СЛОТЫ ПЛАТЯТ x2!");
 			soundAll(l, SoundEvents.BELL_BLOCK, 1.2f);
 		} else if (ev == EV_HOT_DUCKS) {
-			eventTicks = 1200; // 60 с
-			notifyAll(l, "🦆 ГОРЯЧИЕ УТКИ: ГОНКА ПЛАТИТ ×5! 🦆");
+			eventTicks = 1200;
+			notifyAll(l, "ГОРЯЧИЕ УТКИ: ГОНКА ПЛАТИТ x5!");
 			soundAll(l, SoundEvents.CHICKEN_AMBIENT, 1.4f);
 		} else if (ev == EV_BLACKOUT) {
-			eventTicks = 360; // 18 с
-			notifyAll(l, "⚡ СБОЙ ПРОВОДКИ КАЗИНО! ОСТОРОЖНО — ИСКРЫ! ⚡");
+			eventTicks = 360;
+			notifyAll(l, "СБОЙ ПРОВОДКИ КАЗИНО! ОСТОРОЖНО — ИСКРЫ!");
 			soundAll(l, ModSounds.ROOM4_LIGHTS_OUT, 1.0f);
 		} else if (ev == EV_GOLD_CHIP) {
-			eventTicks = 500; // 25 с
+			eventTicks = 500;
 			spawnGoldChip(l);
-			notifyAll(l, "💰 В ЗАЛЕ ПОЯВИЛАСЬ ЗОЛОТАЯ ФИШКА (+$600) — ХВАТАЙТЕ! 💰");
+			notifyAll(l, "В ЗАЛЕ ПОЯВИЛАСЬ ЗОЛОТАЯ ФИШКА (+$600) — ХВАТАЙТЕ!");
 			soundAll(l, SoundEvents.AMETHYST_BLOCK_CHIME, 1.3f);
 		}
 	}
@@ -726,7 +848,7 @@ public final class Room5 {
 		clearGoldChip();
 		Random r = new Random();
 		double[][] spots = {
-				{CX - 14.5, CZ - 14.5}, {CX + 14.5, CZ - 14.5}, {CX - 14.5, CZ + 6.5},
+				{CX - 14.5, CZ - 10.5}, {CX + 14.5, CZ - 10.5}, {CX - 14.5, CZ + 6.5},
 				{CX + 14.5, CZ + 6.5}, {CX - 7.5, CZ - 9.5}, {CX + 7.5, CZ + 8.5}
 		};
 		double[] s = spots[r.nextInt(spots.length)];
@@ -785,7 +907,6 @@ public final class Room5 {
 		if (bankBoard == null || bankBoard.isRemoved()) setup(l);
 		if (st.won != vaultOpened) buildVaultFrame(l, st.won);
 
-		// Удерживаем наблюдателей в зале и выдаём фишки вошедшим
 		for (ServerPlayer p : here) {
 			if (p.isSpectator() && !p.isCreative()) {
 				double cx = Math.max(X0 + 1.0, Math.min(X1 - 1.0, p.getX()));
@@ -798,7 +919,6 @@ public final class Room5 {
 			}
 		}
 
-		// Аренда зала и ивенты Вадима (Вариант A)
 		if (!st.won) {
 			if (eventTicks > 0) {
 				eventTicks--;
@@ -823,12 +943,9 @@ public final class Room5 {
 			}
 		}
 
-		// Тикаем все 4 игры
 		Room5Games.tick(l, here, now);
-
 		if (now % 10 == 0) updateBankBoard(server);
 
-		// Шлём состояние HUD всем игрокам в казино
 		if (now % 4 == 0 || !pendingBanner.isEmpty()) {
 			int evSec = (eventTicks + 19) / 20;
 			int txSec = (taxTimer + 19) / 20;
@@ -844,20 +961,20 @@ public final class Room5 {
 	private static void updateBankBoard(MinecraftServer server) {
 		if (bankBoard == null || bankBoard.isRemoved()) return;
 		CState st = state(server);
-		bankBoard.setText(Component.literal("★ БАНК ВАДИМА ★\n").withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD)
+		bankBoard.setText(Component.literal("БАНК ВАДИМА\n").withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD)
 				.append(Component.literal("$" + st.bank + " / $" + GOAL)
 						.withStyle(st.won ? ChatFormatting.GREEN : ChatFormatting.YELLOW, ChatFormatting.BOLD)));
 		if (statusBoard != null && !statusBoard.isRemoved()) {
 			if (st.won) {
 				statusBoard.setText(Component.literal("СЕЙФ НА ЮГЕ ОТКРЫТ!").withStyle(ChatFormatting.GREEN, ChatFormatting.BOLD));
 			} else if (activeEvent != EV_NONE) {
-				String ev = activeEvent == EV_GOLD_SLOTS ? "★ ЗОЛОТАЯ МИНУТА: СЛОТЫ ×2 ★"
-						: activeEvent == EV_HOT_DUCKS ? "🦆 ГОРЯЧИЕ УТКИ: ГОНКА ×5 🦆"
-						: activeEvent == EV_BLACKOUT ? "⚡ СБОЙ ПРОВОДКИ КАЗИНО ⚡"
-						: "💰 ИЩИТЕ ЗОЛОТУЮ ФИШКУ (+$600)! 💰";
+				String ev = activeEvent == EV_GOLD_SLOTS ? "ЗОЛОТАЯ МИНУТА: СЛОТЫ x2"
+						: activeEvent == EV_HOT_DUCKS ? "ГОРЯЧИЕ УТКИ: ГОНКА x5"
+						: activeEvent == EV_BLACKOUT ? "СБОЙ ПРОВОДКИ КАЗИНО"
+						: "ИЩИТЕ ЗОЛОТУЮ ФИШКУ (+$600)!";
 				statusBoard.setText(Component.literal(ev + " (" + ((eventTicks + 19) / 20) + "с)").withStyle(ChatFormatting.LIGHT_PURPLE, ChatFormatting.BOLD));
 			} else {
-				statusBoard.setText(Component.literal("Аренда (−$300) и ивент через " + ((taxTimer + 19) / 20) + "с").withStyle(ChatFormatting.GRAY));
+				statusBoard.setText(Component.literal("Аренда (-$300) через " + ((taxTimer + 19) / 20) + "с").withStyle(ChatFormatting.GRAY));
 			}
 		}
 	}
@@ -867,8 +984,6 @@ public final class Room5 {
 		for (ServerPlayer p : l.players()) if (in(p)) out.add(p);
 		return out;
 	}
-
-	// ======================================================================= сброс и отладка
 
 	public static void resetAll(ServerLevel l) {
 		CState st = state(l.getServer());
@@ -887,17 +1002,13 @@ public final class Room5 {
 		updateBankBoard(l.getServer());
 	}
 
-	public static void debugWin(ServerLevel l) {
-		addBank(l, GOAL);
-	}
+	public static void debugWin(ServerLevel l) { addBank(l, GOAL); }
 
 	public static String debug(MinecraftServer server) {
 		CState st = state(server);
 		return "Казино Вадима: банк $" + st.bank + "/$" + GOAL + ", победа=" + st.won
 				+ ", ивент=" + activeEvent + " (" + eventTicks + "т), аренда через " + (taxTimer / 20) + "с";
 	}
-
-	// ======================================================================= сохранение
 
 	static CState state(MinecraftServer server) {
 		return server.overworld().getDataStorage().computeIfAbsent(CState.TYPE);

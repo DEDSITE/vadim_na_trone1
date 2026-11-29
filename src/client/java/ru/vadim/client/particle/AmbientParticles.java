@@ -21,6 +21,14 @@ public final class AmbientParticles {
 			}
 			return;
 		}
+		if (ClientZone.room5()) {   // пылинки в казино — медленно кружатся в тёплом свете золотых люстр, как в баре!
+			for (int i = 0; i < 3; i++) {
+				double x = mc.player.getX() + (r.nextDouble() - 0.5) * 24, y = 64.5 + r.nextDouble() * 8.5,
+						z = mc.player.getZ() + (r.nextDouble() - 0.5) * 24;
+				if (ru.vadim.world.Room5.inRoom5(x, z)) mc.level.addParticle(ModParticles.DUST, x, y, z, 0, 0, 0);
+			}
+			return;
+		}
 		if (!ClientZone.hub()) return;
 		for (int i = 0; i < 2; i++) {
 			double x = -9 + r.nextDouble() * 19, y = 64.3 + r.nextDouble() * 4.4, z = -10 + r.nextDouble() * 13;

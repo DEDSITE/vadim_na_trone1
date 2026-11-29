@@ -27,7 +27,8 @@ public final class BarJazz {
 	private BarJazz() {}
 
 	public static void tick(Minecraft mc) {
-		if (!ClientZone.hub() || mc.player == null || mc.level == null) {
+		boolean inHub = ClientZone.hub(), inCasino = ClientZone.room5();
+		if ((!inHub && !inCasino) || mc.player == null || mc.level == null) {
 			stopAll();
 			return;
 		}
@@ -36,9 +37,11 @@ public final class BarJazz {
 		Set<BlockPos> found = new HashSet<>();
 		BlockPos c = mc.player.blockPosition();
 		BlockPos.MutableBlockPos m = new BlockPos.MutableBlockPos();
-		for (int x = -20; x <= 20; x++)
-			for (int y = -6; y <= 8; y++)
-				for (int z = -20; z <= 20; z++) {
+		int rad = inCasino ? 28 : 20;
+		int yHi = inCasino ? 14 : 8;
+		for (int x = -rad; x <= rad; x++)
+			for (int y = -6; y <= yHi; y++)
+				for (int z = -rad; z <= rad; z++) {
 					m.set(c.getX() + x, c.getY() + y, c.getZ() + z);
 					if (mc.level.getBlockState(m).is(ModBlocks.SPEAKER)) found.add(m.immutable());
 				}

@@ -62,6 +62,7 @@ public class VadimNaTroneClient implements ClientModInitializer {
 		net.fabricmc.fabric.api.client.rendering.v1.EntityModelLayerRegistry.registerModelLayer(ru.vadim.client.render.SkinwalkerSpiderModel.EYES_LAYER,
 				ru.vadim.client.render.SkinwalkerSpiderModel::createEyesLayer);
 		EntityRendererRegistry.register(ModEntities.SKINWALKER, ru.vadim.client.render.SkinwalkerRenderer::new);
+		EntityRendererRegistry.register(ModEntities.CROUPIER, ru.vadim.client.render.CroupierRenderer::new);
 		BlockEntityRenderers.register(ModBlocks.NOTES_BE, NotesBoardRenderer::new);
 		BlockEntityRenderers.register(ModBlocks.TV_BE, TvRenderer::new);
 		BlockEntityRenderers.register(ru.vadim.block.ZavodBlocks.CRT_FEED_BE, ru.vadim.client.render.CrtFeedRenderer::new);
