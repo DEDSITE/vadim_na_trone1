@@ -307,6 +307,12 @@ public final class HubCommands {
 					Rooms.ensure(l);
 					Room5Mine.enter(l, p);
 					return 1;
+				})).then(Commands.literal("rocket").executes(c -> {
+					var p = c.getSource().getPlayerOrException();
+					var l = Places.rooms(c.getSource().getServer());
+					Rooms.ensure(l);
+					p.teleportTo(l, Room5Crash.PAD_X - 3.2, Room5.FLOOR + 1, Room5Crash.PAD_Z + 0.5, java.util.Set.of(), -90f, -10f, true);
+					return 1;
 				})).then(Commands.literal("money").then(Commands.argument("amount", com.mojang.brigadier.arguments.IntegerArgumentType.integer(-50000, 50000)).executes(c -> {
 					var p = c.getSource().getPlayerOrException();
 					int amt = com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(c, "amount");
@@ -318,7 +324,8 @@ public final class HubCommands {
 				}))).then(Commands.literal("bank").then(Commands.argument("amount", com.mojang.brigadier.arguments.IntegerArgumentType.integer(-50000, 50000)).executes(c -> {
 					int amt = com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(c, "amount");
 					Room5.addBank(Places.rooms(c.getSource().getServer()), amt);
-					c.getSource().sendSuccess(() -> Component.literal("Банк Вадима: $" + Room5.bank(c.getSource().getServer()) + " / $" + Room5.GOAL), true);
+					var srv = c.getSource().getServer();
+					c.getSource().sendSuccess(() -> Component.literal("Банк Вадима (День " + Room5.currentDay(srv) + "/3): $" + Room5.bank(srv) + " / $" + Room5.currentGoal(srv)), true);
 					return 1;
 				}))).then(Commands.literal("event").then(Commands.argument("id", com.mojang.brigadier.arguments.IntegerArgumentType.integer(1, 4)).executes(c -> {
 					int id = com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(c, "id");

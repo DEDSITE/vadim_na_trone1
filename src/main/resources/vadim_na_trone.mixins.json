@@ -4,7 +4,8 @@
 	"compatibilityLevel": "JAVA_21",
 	"mixins": [
 		"EntityVisibilityMixin",
-		"HideKnifeMixin"
+		"HideKnifeMixin",
+		"SlotMachineGameMixin"
 	],
 	"injectors": {
 		"defaultRequire": 1

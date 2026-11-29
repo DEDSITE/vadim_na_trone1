@@ -68,10 +68,12 @@ public final class Room5Mine {
 	public static final int FLOOR = 63, SKY = 78, BOTTOM = 59;
 	public static final Vec3 SPAWN = new Vec3(CX + 0.5, FLOOR + 1, Z0 + 4.5);
 
-	private static final String TAG = "vadim_r5_mine";
+	public static final int POOP_PER_CHIP = 5; // 5 говна = 1 фишка ($50), чтобы не фармить слишком быстро!
+
+	private static final String TAG = "vadim_r5_quarry";
 	private static final String RETURN_BTN = "vadim_r5_mine_return";
 	private static final String PICK_KEY = "vadim_mine_pick";
-	private static final int RESPAWN_TICKS = 22;
+	private static final int RESPAWN_TICKS = 50; // ~2.5 с респавн кучки говна
 
 	private static final BlockPos[] PILES = {
 			new BlockPos(CX - 4, FLOOR + 1, CZ - 2),
@@ -104,7 +106,8 @@ public final class Room5Mine {
 	}
 
 	public static boolean isMinePick(ItemStack st) {
-		if (st == null || st.isEmpty() || !st.is(Items.NETHERITE_PICKAXE)) return false;
+		if (st == null || st.isEmpty()) return false;
+		if (!st.is(Items.IRON_PICKAXE) && !st.is(Items.NETHERITE_PICKAXE)) return false;
 		CustomData cd = st.get(DataComponents.CUSTOM_DATA);
 		return cd != null && cd.copyTag().getBooleanOr(PICK_KEY, false);
 	}
@@ -132,6 +135,23 @@ public final class Room5Mine {
 		return total;
 	}
 
+	/** Забирает говно строго кратно perChip (остаток < perChip остаётся в инвентаре). Возвращает число фишек. */
+	public static int takePoopForChips(ServerPlayer p, int perChip) {
+		int have = countGovno(p);
+		int chips = have / perChip;
+		if (chips <= 0) return 0;
+		int left = chips * perChip;
+		var inv = p.getInventory();
+		for (int i = 0; i < inv.getContainerSize() && left > 0; i++) {
+			ItemStack st = inv.getItem(i);
+			if (!st.is(Room3Blocks.GOVNO_ITEM)) continue;
+			int take = Math.min(left, st.getCount());
+			st.shrink(take);
+			left -= take;
+		}
+		return chips;
+	}
+
 	public static void stripMinePick(ServerPlayer p) {
 		var inv = p.getInventory();
 		for (int i = 0; i < inv.getContainerSize(); i++) {
@@ -143,13 +163,14 @@ public final class Room5Mine {
 		boolean has = false;
 		var inv = p.getInventory();
 		for (int i = 0; i < inv.getContainerSize(); i++) {
-			if (isMinePick(inv.getItem(i))) {
-				if (!has) has = true;
+			ItemStack st = inv.getItem(i);
+			if (isMinePick(st)) {
+				if (!has && st.is(Items.IRON_PICKAXE)) has = true;
 				else inv.setItem(i, ItemStack.EMPTY);
 			}
 		}
 		if (has) return;
-		ItemStack pick = new ItemStack(Items.NETHERITE_PICKAXE);
+		ItemStack pick = new ItemStack(Items.IRON_PICKAXE);
 		pick.set(DataComponents.UNBREAKABLE, Unit.INSTANCE);
 		pick.set(DataComponents.CUSTOM_NAME, Component.literal("Кирка каторжника")
 				.withStyle(s -> s.withItalic(false).withColor(ChatFormatting.GOLD)));
@@ -170,7 +191,7 @@ public final class Room5Mine {
 		if (!p.isCreative()) p.setGameMode(GameType.SURVIVAL);
 		ensureMinePick(p);
 		l.playSound(null, SPAWN.x, SPAWN.y + 1.0, SPAWN.z, SoundEvents.CHORUS_FRUIT_TELEPORT, SoundSource.PLAYERS, 0.85f, 0.9f);
-		p.displayClientMessage(Component.literal("Каторга Вадима: добывай говно киркой! 1 говно = 1 фишка ($100) в казино.")
+		p.displayClientMessage(Component.literal("Каторга Вадима: копай говно железной киркой! " + POOP_PER_CHIP + " говна = 1 фишка ($" + Room5.CHIP_VALUE + ").")
 				.withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD), true);
 	}
 
@@ -184,9 +205,13 @@ public final class Room5Mine {
 		p.fallDistance = 0;
 		l.playSound(null, dst.x, dst.y + 1.0, dst.z, SoundEvents.EXPERIENCE_ORB_PICKUP, SoundSource.PLAYERS, 0.9f, 1.1f);
 		int n = countGovno(p);
-		if (n > 0) {
-			p.displayClientMessage(Component.literal("Вернулся в казино! У тебя " + n + " говна — сдай в «Приёмку говна» (= +" + n + " фиш. / $" + (n * Room5.CHIP_VALUE) + ")!")
+		int chips = n / POOP_PER_CHIP;
+		if (chips > 0) {
+			p.displayClientMessage(Component.literal("Вернулся в казино! У тебя " + n + " говна — сдай в «Приёмку» (= +" + chips + " фиш. / $" + (chips * Room5.CHIP_VALUE) + ")!")
 					.withStyle(ChatFormatting.GREEN, ChatFormatting.BOLD), true);
+		} else if (n > 0) {
+			p.displayClientMessage(Component.literal("У тебя " + n + "/" + POOP_PER_CHIP + " говна — на фишку нужно минимум " + POOP_PER_CHIP + " шт.!")
+					.withStyle(ChatFormatting.YELLOW), true);
 		} else {
 			p.displayClientMessage(Component.literal("Вернулся в казино Вадима!").withStyle(ChatFormatting.GOLD), true);
 		}
@@ -229,7 +254,8 @@ public final class Room5Mine {
 			if (player instanceof ServerPlayer sp) {
 				// Лут-таблица govno.json роняет 1 шт. прямо на блок; подсказываем текущий запас +1
 				int est = countGovno(sp) + (sp.isCreative() ? 0 : 1);
-				sp.displayClientMessage(Component.literal("Добыто говно! В кармане ~" + est + " шт. (= $" + (est * Room5.CHIP_VALUE) + " в кассе)")
+				int chips = est / POOP_PER_CHIP;
+				sp.displayClientMessage(Component.literal("Говно: " + est + " шт. (" + chips + " фиш. · курс " + POOP_PER_CHIP + " говна = 1 фишка)")
 						.withStyle(ChatFormatting.YELLOW), true);
 			}
 		});
@@ -257,14 +283,18 @@ public final class Room5Mine {
 			}
 		}
 
-		// Следим за режимом и киркой игроков
+		// Следим за режимом, сытостью (17 — без авторегена!) и киркой игроков
 		List<ServerPlayer> inside = playersInMine(l);
 		if (!inside.isEmpty()) {
 			if (returnBtn == null || returnBtn.isRemoved()) setup(l);
 			for (ServerPlayer p : inside) {
 				if (p.isCreative() || p.isSpectator()) continue;
 				if (p.gameMode.getGameModeForPlayer() != GameType.SURVIVAL) p.setGameMode(GameType.SURVIVAL);
-				if (now % 10 == 0) ensureMinePick(p);
+				if (now % 10 == 0) {
+					ensureMinePick(p);
+					p.getFoodData().setFoodLevel(17);
+					p.getFoodData().setSaturation(0f);
+				}
 			}
 		}
 		// Если игрок покинул каторгу (например, телепортом или командой), забираем кирку каторжника
@@ -484,11 +514,11 @@ public final class Room5Mine {
 		// Табличка портала возврата
 		spawnText(l, CX + 0.5, FLOOR + 3.6, Z0 + 2.5, 0.95f,
 				Component.literal("ВЕРНУТЬСЯ В КАЗИНО\n").withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD)
-						.append(Component.literal("ПКМ: обратно к Приёмке говна (1 говно = 1 фишка)").withStyle(ChatFormatting.GREEN)));
+						.append(Component.literal("ПКМ: обратно к Приёмке (" + POOP_PER_CHIP + " говна = 1 фишка)").withStyle(ChatFormatting.GREEN)));
 		// Табличка над карьером
 		spawnText(l, CX + 0.5, FLOOR + 4.3, CZ + 2.0, 0.85f,
 				Component.literal("КАТОРЖНЫЕ РАБОТЫ ВАДИМА\n").withStyle(ChatFormatting.YELLOW, ChatFormatting.BOLD)
-						.append(Component.literal("Ломай говно киркой · 1 говно = 1 фишка ($100) · Без монстров!").withStyle(ChatFormatting.WHITE)));
+						.append(Component.literal("Копай говно · " + POOP_PER_CHIP + " говна = 1 фишка ($" + Room5.CHIP_VALUE + ") · Без монстров!").withStyle(ChatFormatting.WHITE)));
 	}
 
 	private static void spawnText(ServerLevel l, double x, double y, double z, float scale, Component txt) {

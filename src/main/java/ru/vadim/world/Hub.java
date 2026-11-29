@@ -243,8 +243,8 @@ public final class Hub {
 			}
 		}
 		List<ServerPlayer> all = everyone(server);
-		// сытость и здоровье в баре
-		if (server.getTickCount() % 20 == 0) for (ServerPlayer p : all) if (p.level().dimension() == Places.ZAVOD || (p.level().dimension() == Places.ROOMS && !Room3.managesFood(p))) {
+		// сытость и здоровье в баре (в Комнате 3 и Комнате 5 / Каторге сытость держится на 17 без авторегена!)
+		if (server.getTickCount() % 20 == 0) for (ServerPlayer p : all) if (p.level().dimension() == Places.ZAVOD || (p.level().dimension() == Places.ROOMS && !Room3.managesFood(p) && !Room5.managesFood(p))) {
 			p.getFoodData().setFoodLevel(20);
 			p.getFoodData().setSaturation(5f);
 		}

@@ -88,30 +88,32 @@ public final class Room5Client {
 			g.fill(0, 0, w, h, 0x5506020A);
 		}
 
-		// Вариант B (уменьшенный): компактная латунно-ореховая карточка 124×44 в правом верхнем углу
-		int pw = 124, ph = 44;
+		// Вариант B (уменьшенный): компактная латунно-ореховая карточка 134×46 в правом верхнем углу (с днём 1/3..3/3)
+		int day = goal <= Room5.DAY_GOALS[0] ? 1 : goal <= Room5.DAY_GOALS[1] ? 2 : 3;
+		int rent = Room5.dayRent(day);
+		int pw = 134, ph = 46;
 		int px = w - pw - 8, py = 8;
 		g.fill(px - 1, py - 1, px + pw + 1, py + ph + 1, 0xCCCA8A04); // тонкая латунная рамка 1px
 		g.fill(px, py, px + pw, py + ph, 0xD4170B0A);                 // тёмный орех
 
 		float sc = 0.78f;
-		// Строка 1: ФИШКИ    $500
-		drawScaled(g, font, sans("ФИШКИ"), px + 6, py + 5, sc, 0xFFD6C2A3);
+		// Строка 1: Д1/3 · ФИШКИ    $500
+		drawScaled(g, font, sans("Д" + day + "/3 · ФИШКИ"), px + 6, py + 5, sc, 0xFFD6C2A3);
 		String mStr = "$" + money;
 		drawScaled(g, font, mono(mStr), px + pw - 6 - font.width(mono(mStr)) * sc, py + 5, sc, 0xFF4ADE80);
 
-		// Строка 2: БАНК   $3450 / 10k
-		drawScaled(g, font, sans("БАНК"), px + 6, py + 15, sc, 0xFFD6C2A3);
+		// Строка 2: БАНК   $2450 / 5k
+		drawScaled(g, font, sans("БАНК"), px + 6, py + 16, sc, 0xFFD6C2A3);
 		String bStr = "$" + bank + " / " + (goal / 1000) + "k";
-		drawScaled(g, font, mono(bStr), px + pw - 6 - font.width(mono(bStr)) * sc, py + 15, sc, won ? 0xFF4ADE80 : 0xFFFDE047);
+		drawScaled(g, font, mono(bStr), px + pw - 6 - font.width(mono(bStr)) * sc, py + 16, sc, won ? 0xFF4ADE80 : 0xFFFDE047);
 
 		// Тонкая полоска прогресса (3px)
-		int bx = px + 6, by = py + 26, bw = pw - 12, bh = 3;
+		int bx = px + 6, by = py + 27, bw = pw - 12, bh = 3;
 		g.fill(bx, by, bx + bw, by + bh, 0xFF331B16);
 		int fill = Math.round(bw * Math.min(1f, bank / (float) goal));
 		g.fill(bx, by, bx + fill, by + bh, won ? 0xFF22C55E : 0xFFEAB308);
 
-		// Строка 3: компактный таймер аренды или ивент
+		// Строка 3: компактный таймер аренды (по текущему дню) или ивент
 		String sub;
 		int subCol;
 		if (won) {
@@ -127,10 +129,10 @@ public final class Room5Client {
 			subCol = 0xFFF472B6;
 		} else {
 			int m = taxSec / 60, s = taxSec % 60;
-			sub = String.format("Аренда -$300 · %d:%02d", m, s);
+			sub = String.format("Аренда -$%d · %d:%02d", rent, m, s);
 			subCol = 0xFFA8A29E;
 		}
-		drawScaled(g, font, mono(sub), px + pw - 6 - font.width(mono(sub)) * 0.70f, py + 33, 0.70f, subCol);
+		drawScaled(g, font, mono(sub), px + pw - 6 - font.width(mono(sub)) * 0.70f, py + 34, 0.70f, subCol);
 
 		// Компактный баннер событий сверху по центру
 		if (bannerTicks > 0 && !banner.isEmpty()) {
