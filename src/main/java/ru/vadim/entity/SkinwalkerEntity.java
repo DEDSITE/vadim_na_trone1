@@ -234,8 +234,8 @@ public class SkinwalkerEntity extends PathfinderMob {
 			stuckTicks = 0;
 		}
 
-		// Естественное чередование классического шага Стива (~4.32 бл/с) и коротких пробежек спринтом (~5.6 бл/с)
-		// ВАЖНО: setSprinting(true) сам добавляет +30% к скорости в Майнкрафте, поэтому базовый модификатор 0.975 даёт ровно ~4.3 / ~5.6 бл/с!
+		// Точная физика мобов Minecraft 1.21: скорость V = 43.17 * f^2, где f = MOVEMENT_SPEED (0.34) * mod (* 1.3 при спринте)!
+		// Шаг Стива 4.32 бл/с -> mod = 0.930 (f = 0.316); спринт Стива 5.60 бл/с (с setSprinting ×1.3) -> mod = 0.815 (f = 0.360).
 		if (roamSprintTicks > 0) {
 			roamSprintTicks--;
 		} else if (roamSprintCd > 0) {
@@ -246,7 +246,7 @@ public class SkinwalkerEntity extends PathfinderMob {
 		}
 		boolean sprinting = roamSprintTicks > 0;
 		setSprinting(sprinting);
-		double roamSpeed = 0.975; // шаг: 0.34*0.975*13 ≈ 4.31 бл/с; со спринтом (×1.3): ≈ 5.60 бл/с!
+		double roamSpeed = sprinting ? 0.815 : 0.930;
 
 		if (roamGoal != null) {
 			// Если Разлучник ещё выходит из центрального зала (место спавна) — разрешаем BFS вывести его оттуда!
@@ -377,7 +377,9 @@ public class SkinwalkerEntity extends PathfinderMob {
 		boolean sees = hasLineOfSight(target);
 		double dist2 = distanceToSqr(target);
 		setSprinting(false);
-		double chaseSpeed = 1.312; // ~5.8 бл/с: чуть быстрее спринта (5.61), спринт-прыжком (7.13) уверенно уходишь!
+		// Точная формула мобов: V = 43.17 * (0.34 * 1.078)^2 = ровно 5.80 бл/с!
+		// Быстрее обычного спринта (5.61), но спринт-прыжок игрока (7.13) уверенно отрывается!
+		double chaseSpeed = 1.078;
 		boolean avoidExit = !debugSpawned && !panicHunt;
 
 		Vec3 dest;
