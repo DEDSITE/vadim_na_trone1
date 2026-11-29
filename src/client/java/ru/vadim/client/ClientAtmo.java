@@ -46,11 +46,15 @@ public final class ClientAtmo {
 		return c;
 	}
 	public static float fogStart() {
-		float base = ClientZone.room4() ? 6f : ClientZone.hub() ? 18f : ClientZone.studio() ? 8f : ClientZone.rooms() ? 2f : 6f;
+		float base = ClientZone.room4()
+				? (ru.vadim.client.room.Room4CameraClient.nightActive() ? 18f : 6f)
+				: ClientZone.hub() ? 18f : ClientZone.studio() ? 8f : ClientZone.rooms() ? 2f : 6f;
 		return base * (1f - ru.vadim.client.zavod.ZavodFinalClient.green());
 	}
 	public static float fogEnd() {
-		float base = ClientZone.room4() ? 30f : ClientZone.hub() ? 72f : ClientZone.studio() ? 44f : ClientZone.rooms() ? 30f : 84f;
+		float base = ClientZone.room4()
+				? (ru.vadim.client.room.Room4CameraClient.nightActive() ? 45f : 30f)
+				: ClientZone.hub() ? 72f : ClientZone.studio() ? 44f : ClientZone.rooms() ? 30f : 84f;
 		return base + (7f - base) * ru.vadim.client.zavod.ZavodFinalClient.green();
 	}
 }

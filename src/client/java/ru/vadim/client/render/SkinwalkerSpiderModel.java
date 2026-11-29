@@ -24,8 +24,8 @@ public class SkinwalkerSpiderModel extends EntityModel<SkinwalkerRenderState> {
 	public static final ModelLayerLocation EYES_LAYER = new ModelLayerLocation(VadimNaTrone.id("skinwalker_eyes"), "main");
 
 	/** Длины двух основных сегментов каждой паучьей ноги (в пикселях модели, 16 px = 1 блок). */
-	private static final float L1 = 19.0f;
-	private static final float L2 = 25.0f;
+	private static final float L1 = 16.5f;
+	private static final float L2 = 22.5f;
 	private static final float GROUND_Y = 24.0f;
 
 	private final boolean legsMode;
@@ -63,17 +63,17 @@ public class SkinwalkerSpiderModel extends EntityModel<SkinwalkerRenderState> {
 		for (int i = 0; i < 4; i++) {
 			PartDefinition h = r.addOrReplaceChild("hip_" + i, CubeListBuilder.create(),
 					PartPose.offset(roots[i][0], roots[i][1], roots[i][2]));
-			// Верхний сегмент направлен вдоль +Z длиной L1 (19 px), чуть сужается к колену
+			// Верхний сегмент направлен вдоль +Z длиной L1 (16.5 px), чуть сужается к колену
 			PartDefinition u = h.addOrReplaceChild("upper_" + i,
 					CubeListBuilder.create()
-							.texOffs(0, 42).addBox(-1.3f, -1.3f, 0f, 2.6f, 2.6f, 10f)
-							.texOffs(24, 42).addBox(-1.1f, -1.1f, 9.5f, 2.2f, 2.2f, 10f),
+							.texOffs(0, 42).addBox(-1.2f, -1.2f, 0f, 2.4f, 2.4f, 8.5f)
+							.texOffs(24, 42).addBox(-1.0f, -1.0f, 8.0f, 2.0f, 2.0f, 9.0f),
 					PartPose.ZERO);
-			// Нижний сегмент от колена (z = L1) длиной L2 (25 px) до острия лапы на полу
+			// Нижний сегмент от колена (z = L1) длиной L2 (22.5 px) до острия лапы на полу
 			u.addOrReplaceChild("lower_" + i,
 					CubeListBuilder.create()
-							.texOffs(10, 8).addBox(-1.0f, -1.0f, 0f, 2.0f, 2.0f, 14f)
-							.texOffs(3, 33).addBox(-0.7f, -0.7f, 13.5f, 1.4f, 1.4f, 11.5f),
+							.texOffs(10, 8).addBox(-0.9f, -0.9f, 0f, 1.8f, 1.8f, 12.5f)
+							.texOffs(3, 33).addBox(-0.65f, -0.65f, 12.0f, 1.3f, 1.3f, 10.5f),
 					PartPose.offset(0f, 0f, L1));
 		}
 		return LayerDefinition.create(mesh, 64, 64);
@@ -126,12 +126,12 @@ public class SkinwalkerSpiderModel extends EntityModel<SkinwalkerRenderState> {
 				{-2.5f,  -6.5f, 2.5f},
 				{ 2.5f,  -6.5f, 2.5f}
 		};
-		// Точки опоры 4 лап на полу (y = 24): широкая пугающая стойка (передние вперёд-вбок, задние назад-вбок)
+		// Точки опоры 4 лап на полу (y = 24): компактная ширина (±13 px), чтобы влезать в узкие дверные проёмы без клиппинга в стены
 		float[][] restFoot = {
-				{-19.0f, GROUND_Y, -13.0f},  // 0: правая передняя
-				{ 19.0f, GROUND_Y, -13.0f},  // 1: левая передняя
-				{-21.0f, GROUND_Y,  15.0f},  // 2: правая задняя
-				{ 21.0f, GROUND_Y,  15.0f}   // 3: левая задняя
+				{-13.0f, GROUND_Y, -10.5f},  // 0: правая передняя
+				{ 13.0f, GROUND_Y, -10.5f},  // 1: левая передняя
+				{-14.0f, GROUND_Y,  11.5f},  // 2: правая задняя
+				{ 14.0f, GROUND_Y,  11.5f}   // 3: левая задняя
 		};
 		// Диагональные пары: (0 + 3) в противофазе с (1 + 2) — настоящая устойчивая походка!
 		float[] phaseOff = {0f, Mth.PI, Mth.PI, 0f};

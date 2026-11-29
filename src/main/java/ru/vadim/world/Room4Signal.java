@@ -5,10 +5,13 @@ import com.mojang.serialization.codecs.RecordCodecBuilder;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerEntityEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.event.player.UseBlockCallback;
+import net.fabricmc.fabric.api.event.player.UseItemCallback;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
+import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.game.ClientboundSoundPacket;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
@@ -48,11 +51,16 @@ import java.util.UUID;
 public final class Room4Signal {
 	public static final int H_PHONE = 80, H_PHONE_DEAD = 81, H_KEYPAD = 82, H_EXIT_OPEN = 83;
 	static final double LOCATOR_RANGE = 40.0;
+	/** 3 режима локатора Связиста (переключение ПКМ в воздух): 0 телефон, 1 щиток, 2 предохранитель. */
+	static final int MODE_PHONE = 0, MODE_BOX = 1, MODE_FUSE = 2;
+	static final String[] MODE_NAMES = {"ТЕЛЕФОН", "ЩИТОК", "ПРЕДОХРАНИТЕЛЬ"};
 	static BlockPos[] phones;
 	static Direction[] phoneFacing;
 	static BlockPos keypadPos;
 	static long seedFor = Long.MIN_VALUE;
 	static final Map<UUID, Long> nextBeep = new HashMap<>();
+	static final Map<UUID, Integer> locatorMode = new HashMap<>();
+	static final Map<UUID, Long> lastModeSwitch = new HashMap<>();
 
 	private Room4Signal() {}
 
@@ -167,6 +175,29 @@ public final class Room4Signal {
 			return InteractionResult.PASS;
 		});
 		ServerPlayNetworking.registerGlobalReceiver(HubPayloads.Room4KeypadAct.TYPE, (p, ctx) -> ctx.server().execute(() -> keypadAct(ctx.player(), p.code())));
+		// ПКМ с локатором в руке — переключение между 3 режимами (Телефон / Щиток / Предохранитель)
+		UseItemCallback.EVENT.register((player, level, hand) -> {
+			if (level.dimension() != Places.ROOMS || hand != InteractionHand.MAIN_HAND) return InteractionResult.PASS;
+			if (!player.getItemInHand(hand).is(ModItems.LOCATOR)) return InteractionResult.PASS;
+			if (!level.isClientSide() && player instanceof ServerPlayer sp && (isSignal(sp) || sp.isCreative())) {
+				long now = level.getServer().getTickCount();
+				if (now - lastModeSwitch.getOrDefault(sp.getUUID(), -20L) >= 6) {
+					lastModeSwitch.put(sp.getUUID(), now);
+					int next = (locatorMode.getOrDefault(sp.getUUID(), MODE_PHONE) + 1) % 3;
+					locatorMode.put(sp.getUUID(), next);
+					sp.connection.send(new ClientboundSoundPacket(BuiltInRegistries.SOUND_EVENT.wrapAsHolder(SoundEvents.UI_BUTTON_CLICK.value()),
+							SoundSource.MASTER, sp.getX(), sp.getEyeY(), sp.getZ(), 0.65f, 0.9f + next * 0.2f, level.getRandom().nextLong()));
+					showMode(sp, next);
+				}
+			}
+			return InteractionResult.SUCCESS;
+		});
+	}
+
+	private static void showMode(ServerPlayer p, int mode) {
+		ChatFormatting col = mode == MODE_PHONE ? ChatFormatting.RED : mode == MODE_BOX ? ChatFormatting.GOLD : ChatFormatting.AQUA;
+		p.displayClientMessage(Component.literal("Локатор [ПКМ]: ").withStyle(ChatFormatting.GRAY)
+				.append(Component.literal(MODE_NAMES[mode]).withStyle(col, ChatFormatting.BOLD)), true);
 	}
 
 	/** Выдать или забрать локатор при назначении роли. */
@@ -247,6 +278,7 @@ public final class Room4Signal {
 			l.playSound(null, keypadPos, SoundEvents.IRON_DOOR_OPEN, SoundSource.BLOCKS, 1f, 0.85f);
 			// Позиционная моно-сирена строго от лифта (attenuation_distance=60 в sounds.json → ровно 60 блоков)
 			l.playSound(null, Room4.LIFT.x, Room4.LIFT.y + 2.0, Room4.LIFT.z, ModSounds.ROOM4_ALARM, SoundSource.BLOCKS, 1.0f, 1.0f);
+			Room4Final.onLiftUnlocked(l);
 			if (ServerPlayNetworking.canSend(p, HubPayloads.Room4Keypad.TYPE))
 				ServerPlayNetworking.send(p, new HubPayloads.Room4Keypad(2));
 			for (ServerPlayer o : l.players()) if (Room4Power.in(o)) Room4Power.timed(o, H_EXIT_OPEN, 120);
@@ -315,23 +347,42 @@ public final class Room4Signal {
 			}
 		}
 
-		// 2. Локатор телефона: работает ТОЛЬКО в руке у связиста, пищит с 40 бл. и чаще при приближении; слышит ТОЛЬКО он
+		// 2. Локатор (3 режима: Телефон / Щиток / Предохранитель): работает ТОЛЬКО в руке у связиста, слышит ТОЛЬКО он
 		for (ServerPlayer p : here) {
-			if (!isSignal(p) || p.isSpectator()) continue;
+			if ((!isSignal(p) && !p.isCreative()) || p.isSpectator()) continue;
 			boolean holding = p.getMainHandItem().is(ModItems.LOCATOR) || p.getOffhandItem().is(ModItems.LOCATOR);
 			if (!holding) continue;
+			int mode = locatorMode.getOrDefault(p.getUUID(), MODE_PHONE);
+			if (now % 20 == 0) showMode(p, mode);
+
 			double best = Double.MAX_VALUE;
-			for (int s = 0; s < 3; s++) {
-				if (phones[s] == null || !Room4Power.powered(server, s) || st.heard.get(s) != 0) continue;
-				double d = Math.sqrt(p.distanceToSqr(Vec3.atCenterOf(phones[s])));
-				if (d < best) best = d;
+			if (mode == MODE_PHONE) {
+				for (int s = 0; s < 3; s++) {
+					if (phones[s] == null || !Room4Power.powered(server, s) || st.heard.get(s) != 0) continue;
+					double d = Math.sqrt(p.distanceToSqr(Vec3.atCenterOf(phones[s])));
+					if (d < best) best = d;
+				}
+			} else if (mode == MODE_BOX) {
+				for (int s = 0; s < 3; s++) {
+					BlockPos bp = Room4Power.unpoweredBoxPos(l, s);
+					if (bp == null) continue;
+					double d = Math.sqrt(p.distanceToSqr(Vec3.atCenterOf(bp)));
+					if (d < best) best = d;
+				}
+			} else {
+				for (Vec3 fp : Room4Power.unpickedFuses(l)) {
+					double d = Math.sqrt(p.distanceToSqr(fp));
+					if (d < best) best = d;
+				}
 			}
+
 			if (best > LOCATOR_RANGE) continue;
 			long due = nextBeep.getOrDefault(p.getUUID(), 0L);
 			if (now < due) continue;
 			int interval = Math.max(4, (int) Math.round(4 + (best / LOCATOR_RANGE) * 28));
 			nextBeep.put(p.getUUID(), now + interval);
-			float pitch = (float) (0.95 + (1.0 - best / LOCATOR_RANGE) * 0.30);
+			float basePitch = mode == MODE_PHONE ? 0.95f : mode == MODE_BOX ? 0.72f : 0.55f;
+			float pitch = (float) (basePitch + (1.0 - best / LOCATOR_RANGE) * 0.30);
 			p.connection.send(new ClientboundSoundPacket(BuiltInRegistries.SOUND_EVENT.wrapAsHolder(ModSounds.ROOM4_LOCATOR_BEEP),
 					SoundSource.MASTER, p.getX(), p.getEyeY(), p.getZ(), 0.75f, pitch, l.getRandom().nextLong()));
 		}

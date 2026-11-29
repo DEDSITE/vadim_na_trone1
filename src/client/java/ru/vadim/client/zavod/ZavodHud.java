@@ -62,6 +62,9 @@ public final class ZavodHud {
 			case ru.vadim.world.Room4Power.H_NOT_YOURS -> new Line("НЕЛЬЗЯ", RED, null, "Это не твоя работа", false);
 			case ru.vadim.world.Room4Power.H_FUSE -> new Line("РЯДОМ", GOLD, "ПКМ", "взять предохранитель", false);
 			case ru.vadim.world.Room4Power.H_FUSE_GOT -> new Line("ПРЕДОХРАНИТЕЛЬ", GOLD, null, "Неси к щитку. В каждый щиток — три", false);
+			case ru.vadim.world.Room4Power.H_FUSE_GIVE_E -> new Line("ПРЕДОХРАНИТЕЛЬ", GOLD, null, "Отдай электрику (ПКМ по нему или выброси Q)", false);
+			case ru.vadim.world.Room4Power.H_FUSE_GIVEN -> new Line("ПЕРЕДАНО", GOLD, null, "Предохранитель отдан электрику", false);
+			case ru.vadim.world.Room4Power.H_FUSE_MARKED -> new Line("МАЯК", GOLD, null, "Предохранитель подсвечен для команды", false);
 			case ru.vadim.world.Room4Power.H_BOX -> new Line("ЩИТОК", GOLD, "ПКМ", "открыть щиток", false);
 			case ru.vadim.world.Room4Power.H_BOX_NEED -> new Line("ЩИТОК", RED, null, "Не хватает предохранителей — нужно три", false);
 			case ru.vadim.world.Room4Power.H_POWERED -> new Line("ТОК ЕСТЬ", GOLD, null, "Сектор запитан — там теперь светло", false);

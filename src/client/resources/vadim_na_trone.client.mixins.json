@@ -18,6 +18,7 @@
 		"NewsInputMixin",
 		"NewsGuiMixin",
 		"NewsHandMixin",
+		"OperatorNightVisionMixin",
 		"Room1TurnMixin"
 	],
 	"injectors": {

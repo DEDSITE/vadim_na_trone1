@@ -1,8 +1,10 @@
 package ru.vadim.entity;
 
+import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.protocol.game.ClientboundSoundPacket;
+import net.minecraft.network.protocol.game.ClientboundStopSoundPacket;
 import net.minecraft.network.syncher.EntityDataAccessor;
 import net.minecraft.network.syncher.EntityDataSerializers;
 import net.minecraft.network.syncher.SynchedEntityData;
@@ -13,19 +15,15 @@ import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.Difficulty;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.EntityType;
-import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.PathfinderMob;
 import net.minecraft.world.entity.ai.attributes.AttributeSupplier;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.ai.goal.FloatGoal;
-import net.minecraft.world.entity.ai.goal.LookAtPlayerGoal;
-import net.minecraft.world.entity.ai.goal.RandomLookAroundGoal;
-import net.minecraft.world.entity.ai.goal.WaterAvoidingRandomStrollGoal;
-import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
-import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import ru.vadim.net.HubPayloads;
 import ru.vadim.sound.ModSounds;
 import ru.vadim.world.Room4;
@@ -37,14 +35,15 @@ import java.util.UUID;
 
 /**
  * Разлучник / Скинволкер (Комната 4 «Бэкрумс», подэтап 7д).
- * Фаза 0 (DISGUISE): ходит по лабиринту со скином случайного игрока на сервере.
- * Фаза 1 (TRANSFORM): замирает на 1.6 с, сворачивает голову, из спины вырастают 4 чёрные паучьи ноги.
- * Фаза 2 (CHASE): бежит за игроком на паучьих ногах (можно убежать, разорвав видимость на ~6 с или в зоне выхода).
- * Догнал → 1 удар на 10 урона (пол-ХП, 2 удара = смерть), скример, и исчезает.
+ * Фаза 0 (DISGUISE): бродит по лабиринту со скином случайного игрока; при подходе игрока (<= 13.5 бл. или взгляд) резко разворачивается с ором.
+ * Фаза 1 (TRANSFORM): быстрая трансформация 0.7 с — хруст шеи, вырастают 4 чёрные паучьи ноги.
+ * Фаза 2 (CHASE): быстрая умная погоня (BFS по проёмам + прямой бег без торможений + анти-застревание),
+ *   переключается на ближайшего видимого игрока и бьёт любого, кто окажется вплотную.
+ *   При исчезновении сразу глушит длинный звук погони у всех игроков!
  */
 public class SkinwalkerEntity extends PathfinderMob {
 	public static final int P_DISGUISE = 0, P_TRANSFORM = 1, P_CHASE = 2;
-	public static final int TRANSFORM_TICKS = 34;
+	public static final int TRANSFORM_TICKS = 14; // ~0.7 с
 
 	private static final EntityDataAccessor<Integer> PHASE = SynchedEntityData.defineId(SkinwalkerEntity.class, EntityDataSerializers.INT);
 	private static final EntityDataAccessor<Integer> TRANSFORM = SynchedEntityData.defineId(SkinwalkerEntity.class, EntityDataSerializers.INT);
@@ -52,14 +51,18 @@ public class SkinwalkerEntity extends PathfinderMob {
 
 	private UUID huntTarget;
 	private Vec3 lastKnownPos;
+	private Vec3 lastNavGoal;
+	private Vec3 roamGoal;
+	private Vec3 stuckCheckPos;
+	private int stuckTicks;
 	private int spotTicks;
 	private int lostSightTicks;
 	private int stepTicks;
 	private int chaseSoundTicks;
 	private boolean forcedSplit;
 	private boolean debugSpawned;
-
-	public void setDebugSpawned(boolean v) { this.debugSpawned = v; }
+	private boolean panicHunt;
+	private int panicHitCd;
 
 	public SkinwalkerEntity(EntityType<? extends PathfinderMob> type, Level level) {
 		super(type, level);
@@ -70,9 +73,28 @@ public class SkinwalkerEntity extends PathfinderMob {
 	public static AttributeSupplier.Builder attributes() {
 		return Mob.createMobAttributes()
 				.add(Attributes.MAX_HEALTH, 200.0)
-				.add(Attributes.MOVEMENT_SPEED, 0.285)
+				.add(Attributes.MOVEMENT_SPEED, 0.34)
 				.add(Attributes.ATTACK_DAMAGE, 10.0)
 				.add(Attributes.FOLLOW_RANGE, 48.0);
+	}
+
+	public void setDebugSpawned(boolean v) { this.debugSpawned = v; }
+	public boolean isPanicHunt() { return panicHunt; }
+
+	/** Аварийная охота при активации лифта: с того же места, где стоит, переходит в агрессию и несётся за ближайшим игроком! */
+	public void triggerPanicHunt(ServerPlayer target) {
+		this.panicHunt = true;
+		this.forcedSplit = true;
+		this.panicHitCd = 0;
+		this.lostSightTicks = 0;
+		if (target != null) {
+			if (phase() == P_DISGUISE) {
+				triggerChase(target, true);
+			} else {
+				this.huntTarget = target.getUUID();
+				this.lastKnownPos = target.position();
+			}
+		}
 	}
 
 	@Override
@@ -103,7 +125,7 @@ public class SkinwalkerEntity extends PathfinderMob {
 		entityData.set(MIMIC_UUID, id == null ? "" : id.toString());
 	}
 
-	/** Вызвать принудительное превращение и охоту (триггер «двое рядом 10 с» или команда). */
+	/** Резкий разворот к цели, ор и быстрая трансформация в паучью форму. */
 	public void triggerChase(ServerPlayer target, boolean fromSplit) {
 		this.huntTarget = target.getUUID();
 		this.lastKnownPos = target.position();
@@ -111,39 +133,38 @@ public class SkinwalkerEntity extends PathfinderMob {
 		this.lostSightTicks = 0;
 		this.spotTicks = 0;
 		if (phase() == P_DISGUISE) {
+			double dx = target.getX() - getX(), dz = target.getZ() - getZ();
+			float yaw = (float) (Math.toDegrees(Math.atan2(dz, dx)) - 90.0);
+			setYRot(yaw);
+			setYHeadRot(yaw);
+			yBodyRot = yaw;
 			setPhase(P_TRANSFORM);
 			entityData.set(TRANSFORM, 0);
 			getNavigation().stop();
-			playSound(ModSounds.ROOM4_SW_NOTICE, 2.0f, 1.0f);
+			playSound(ModSounds.ROOM4_SW_NOTICE, 2.2f, 1.0f);
 		}
 	}
 
 	@Override
 	protected void registerGoals() {
 		goalSelector.addGoal(0, new FloatGoal(this));
-		goalSelector.addGoal(5, new WaterAvoidingRandomStrollGoal(this, 0.65) {
-			@Override public boolean canUse() { return phase() == P_DISGUISE && super.canUse(); }
-			@Override public boolean canContinueToUse() { return phase() == P_DISGUISE && super.canContinueToUse(); }
-		});
-		goalSelector.addGoal(7, new LookAtPlayerGoal(this, Player.class, 24f) {
-			@Override public boolean canUse() { return phase() == P_DISGUISE && super.canUse(); }
-		});
-		goalSelector.addGoal(8, new RandomLookAroundGoal(this) {
-			@Override public boolean canUse() { return phase() == P_DISGUISE && super.canUse(); }
-		});
 	}
 
 	@Override
 	protected void customServerAiStep(ServerLevel l) {
 		super.customServerAiStep(l);
 
-		// Не даём скинволкеру выходить за пределы лабиринта или залезать в безопасную зону выхода (кроме отладочного спавна)
-		if (!debugSpawned && (!Room4.inRoom4(getX(), getZ()) || Room4Final.inSafeExit(getX(), getZ()))) {
+		if (panicHunt && !Room4Final.isEscapePanic(l.getServer())) {
+			vanish(l);
+			return;
+		}
+		boolean outOfZone = !Room4.inRoom4(getX(), getZ())
+				|| (!panicHunt && Room4Final.inSafeExit(getX(), getZ()));
+		if (!debugSpawned && outOfZone) {
 			vanish(l);
 			return;
 		}
 
-		// Выбираем скин случайного игрока на сервере, если ещё не задан
 		if (mimicUuid() == null) {
 			List<ServerPlayer> pl = l.getServer().getPlayerList().getPlayers();
 			if (!pl.isEmpty()) setMimicUuid(pl.get(random.nextInt(pl.size())).getUUID());
@@ -159,124 +180,260 @@ public class SkinwalkerEntity extends PathfinderMob {
 		}
 	}
 
-	/** Фаза 0: бродит по лабиринту; если случайно увидел игрока ≤ 30 бл. без стены — начинает охоту. */
+	/** Фаза 0: бродит по лабиринту через BFS; заметив игрока, притворяется своим, а при подходе резко орёт и бежит! */
 	private void tickDisguise(ServerLevel l) {
-		ServerPlayer seen = null;
-		double best = 30.0 * 30.0;
-		for (ServerPlayer p : l.players()) {
-			if (!isValidPrey(p)) continue;
-			double d2 = distanceToSqr(p);
-			if (d2 < best && hasLineOfSight(p)) {
-				best = d2;
-				seen = p;
-			}
-		}
+		ServerPlayer seen = findNearestVisiblePrey(l, 30.0);
 		if (seen != null) {
-			getLookControl().setLookAt(seen, 30f, 30f);
-			// Вплотную (<= 11 бл.) реагирует быстро, вдалеке (до 30 бл.) — даёт ~1.5 с свернуть за угол
-			spotTicks += (best < 11.0 * 11.0) ? 2 : 1;
-			if (spotTicks >= 32) {
+			double dist = Math.sqrt(distanceToSqr(seen));
+			if (dist <= 13.5) {
 				triggerChase(seen, false);
+				return;
 			}
-		} else {
-			spotTicks = Math.max(0, spotTicks - 2);
+			getNavigation().stop();
+			if (dist <= 22.0) {
+				if (++spotTicks >= 18) {
+					triggerChase(seen, false);
+					return;
+				}
+			} else {
+				spotTicks = Math.max(0, spotTicks - 1);
+			}
+			return;
+		}
+		spotTicks = Math.max(0, spotTicks - 2);
+
+		if (roamGoal == null || distanceToSqr(roamGoal) < 3.0 * 3.0 || tickCount % 160 == 0) {
+			roamGoal = pickRoamCell();
+			lastNavGoal = null;
+		}
+		if (roamGoal != null) {
+			Vec3 wp = Room4.nextStepTowards(l, position(), roamGoal, !debugSpawned);
+			moveSmoothlyTo(wp, 0.56, false);
 		}
 	}
 
-	/** Фаза 1: замирает, сворачивает голову и отращивает паучьи ноги. */
+	private Vec3 pickRoamCell() {
+		for (int t = 0; t < 16; t++) {
+			int ci = 1 + random.nextInt(Room4.N - 2), cj = 1 + random.nextInt(Room4.N - 2);
+			double x = Room4.X0 + ci * Room4.CELL + 5.5, z = Room4.Z0 + cj * Room4.CELL + 5.5;
+			if (Room4Final.inSafeExit(x, z)) continue;
+			return new Vec3(x, Room4.FLOOR + 1, z);
+		}
+		return position();
+	}
+
+	/** Фаза 1: резкий хруст и быстрое вырастание 4 паучьих ног (0.7 с). */
 	private void tickTransform(ServerLevel l) {
 		getNavigation().stop();
 		ServerPlayer target = huntTarget == null ? null : l.getServer().getPlayerList().getPlayer(huntTarget);
 		if (target != null && isValidPrey(target)) {
-			getLookControl().setLookAt(target, 60f, 60f);
+			getLookControl().setLookAt(target, 90f, 90f);
 			lastKnownPos = target.position();
 		}
 		int t = transformTick() + 1;
 		entityData.set(TRANSFORM, t);
-		if (t == 12 || t == 24) {
+		if (t == 5 || t == 11) {
 			l.sendParticles(ParticleTypes.SMOKE, getX(), getY() + 1.2, getZ(), 10, 0.35, 0.45, 0.35, 0.02);
 		}
 		if (t >= TRANSFORM_TICKS) {
 			setPhase(P_CHASE);
 			chaseSoundTicks = 0;
 			lostSightTicks = 0;
-			if (target != null && isValidPrey(target)) {
-				target.connection.send(new ClientboundSoundPacket(BuiltInRegistries.SOUND_EVENT.wrapAsHolder(ModSounds.ROOM4_SW_CHASE),
-						SoundSource.HOSTILE, getX(), getY() + 1.5, getZ(), 1.2f, 1.0f, l.getRandom().nextLong()));
-			}
+			lastNavGoal = null;
+			stuckCheckPos = position();
+			stuckTicks = 0;
+			playChaseSound(l);
 		}
 	}
 
-	/** Фаза 2: бежит за целью на 4 паучьих ногах; от него можно убежать (разорвать видимость на ~6 с или в зону выхода). */
+	/** Фаза 2: быстрая умная погоня; переагривается на ближайшего игрока и бьёт любого вплотную! */
 	private void tickChase(ServerLevel l) {
-		ServerPlayer target = huntTarget == null ? null : l.getServer().getPlayerList().getPlayer(huntTarget);
-		// Если текущая цель невалидна или зашла в безопасную зону — пробуем переключиться на видимого рядом, иначе отпускаем
-		if (target == null || !isValidPrey(target)) {
-			target = findNearestVisiblePrey(l, 20.0);
-			huntTarget = target == null ? null : target.getUUID();
+		if (panicHitCd > 0) {
+			panicHitCd--;
+			getNavigation().stop();
+			ServerPlayer near = findNearestAnyPrey(l);
+			if (near != null) getLookControl().setLookAt(near, 90f, 90f);
+			return;
 		}
+
+		ServerPlayer target = huntTarget == null ? null : l.getServer().getPlayerList().getPlayer(huntTarget);
+		if (target != null && !isValidPrey(target)) target = null;
+
+		// 1. Всегда проверяем видимых игроков (и в панике — ближайшего по всей карте!)
+		if (panicHunt) {
+			ServerPlayer nearestVis = findNearestVisiblePrey(l, 20.0);
+			ServerPlayer nearestAny = findNearestAnyPrey(l);
+			target = nearestVis != null ? nearestVis : nearestAny;
+		} else {
+			ServerPlayer closestVisible = findNearestVisiblePrey(l, 32.0);
+			if (closestVisible != null) {
+				if (target == null) {
+					target = closestVisible;
+				} else if (!closestVisible.getUUID().equals(target.getUUID())) {
+					double curD2 = distanceToSqr(target);
+					double newD2 = distanceToSqr(closestVisible);
+					boolean seesCur = hasLineOfSight(target);
+					if (!seesCur || newD2 < 7.0 * 7.0 || newD2 + 4.0 < curD2) {
+						target = closestVisible;
+					}
+				}
+			}
+		}
+		huntTarget = target == null ? null : target.getUUID();
 		if (target == null) {
 			giveUp(l);
 			return;
 		}
 
-		boolean sees = hasLineOfSight(target);
-		double dist2 = distanceToSqr(target);
-
-		if (sees && dist2 < 36.0 * 36.0) {
-			lostSightTicks = 0;
-			lastKnownPos = target.position();
-			getLookControl().setLookAt(target, 45f, 45f);
-			// Скорость чуть ниже спринта игрока на поворотах → убежать реально!
-			if (tickCount % 4 == 0) getNavigation().moveTo(target, forcedSplit ? 1.12 : 1.05);
-		} else {
-			lostSightTicks++;
-			if (lastKnownPos != null && tickCount % 8 == 0) {
-				getNavigation().moveTo(lastKnownPos.x, lastKnownPos.y, lastKnownPos.z, 1.0);
-			}
-			// 6 секунд без видимости (или оторвался дальше 38 блоков) — убежал!
-			if (lostSightTicks >= 120 || dist2 > 38.0 * 38.0) {
-				giveUp(l);
+		// 2. Если ЛЮБОЙ живой игрок оказался прямо вплотную (< 2.15 бл.) — бьём его сразу!
+		for (ServerPlayer p : l.players()) {
+			if (isValidPrey(p) && distanceToSqr(p) < 2.15 * 2.15 && hasLineOfSight(p)) {
+				hitAndVanish(l, p);
 				return;
 			}
 		}
 
-		// Звуки шагов паучьих ног при движении
-		if (getDeltaMovement().horizontalDistanceSqr() > 0.002 && ++stepTicks >= 6) {
-			stepTicks = 0;
-			l.playSound(null, getX(), getY(), getZ(), ModSounds.ROOM4_SW_STEP, SoundSource.HOSTILE, 0.9f, 0.85f + random.nextFloat() * 0.25f);
-		}
-		// Поддерживаем звук погони
-		if (++chaseSoundTicks >= 160) {
-			chaseSoundTicks = 0;
-			l.playSound(null, getX(), getY() + 1.5, getZ(), ModSounds.ROOM4_SW_CHASE, SoundSource.HOSTILE, 1.0f, 1.0f);
+		boolean sees = hasLineOfSight(target);
+		double dist2 = distanceToSqr(target);
+		double chaseSpeed = forcedSplit ? 1.18 : 1.14; // ~5.05–5.2 бл/с: шагом (4.3) догонит, спринтом (5.6) реально убежать!
+		boolean avoidExit = !debugSpawned && !panicHunt;
+
+		Vec3 dest;
+		boolean directRun = false;
+		if (sees && dist2 < 36.0 * 36.0) {
+			lostSightTicks = 0;
+			lastKnownPos = target.position();
+			getLookControl().setLookAt(target, 60f, 60f);
+			// Прямой рывок без задержек навигации, только если путь чист на уровне НОГ (не цепляет угол/колонну!)
+			if (dist2 < 12.0 * 12.0 && clearFootPath(l, target.position())) {
+				dest = target.position();
+				directRun = true;
+			} else {
+				dest = Room4.nextStepTowards(l, position(), target.position(), avoidExit);
+			}
+		} else if (panicHunt) {
+			// В аварийной охоте лифта НИКОГДА не теряет след и не исчезает — несётся по всей карте через BFS!
+			lostSightTicks = 0;
+			lastKnownPos = target.position();
+			dest = Room4.nextStepTowards(l, position(), target.position(), false);
+		} else {
+			lostSightTicks++;
+			if (lostSightTicks >= 110 || dist2 > 38.0 * 38.0) {
+				giveUp(l);
+				return;
+			}
+			dest = lastKnownPos != null ? Room4.nextStepTowards(l, position(), lastKnownPos, avoidExit) : target.position();
 		}
 
-		// Догнал — 1 удар (10 HP = пол-ХП, 2 удара = смерть), скример, и исчезает!
-		if (dist2 < 1.95 * 1.95) {
-			hitAndVanish(l, target);
+		// Анти-застревание: если за 8 тиков почти не сдвинулся, принудительно пересчитываем маршрут через BFS
+		if (tickCount % 8 == 0) {
+			if (stuckCheckPos != null && position().distanceToSqr(stuckCheckPos) < 0.25 * 0.25) {
+				stuckTicks++;
+				lastNavGoal = null;
+				directRun = false;
+				dest = Room4.nextStepTowards(l, position(), target.position(), avoidExit);
+				getNavigation().moveTo(dest.x, dest.y, dest.z, chaseSpeed);
+				if (stuckTicks >= 3) {
+					// Выталкиваем чуть ближе к проёму, чтобы точно не залип об косяк
+					Vec3 push = dest.subtract(position()).normalize().scale(0.35);
+					setDeltaMovement(push.x, getDeltaMovement().y, push.z);
+					stuckTicks = 0;
+				}
+			} else {
+				stuckTicks = 0;
+			}
+			stuckCheckPos = position();
+		}
+
+		moveSmoothlyTo(dest, chaseSpeed, directRun);
+
+		// Звуки шагов паучьих ног при движении
+		if (getDeltaMovement().horizontalDistanceSqr() > 0.002 && ++stepTicks >= 5) {
+			stepTicks = 0;
+			l.playSound(null, getX(), getY(), getZ(), ModSounds.ROOM4_SW_STEP, SoundSource.HOSTILE, 0.95f, 0.85f + random.nextFloat() * 0.25f);
+		}
+		if (++chaseSoundTicks >= 160) {
+			chaseSoundTicks = 0;
+			playChaseSound(l);
+		}
+	}
+
+	/** Плавное движение без рывков: при чистой прямой бежит через MoveControl, иначе пересчитывает путь только когда нужно. */
+	private void moveSmoothlyTo(Vec3 wp, double speed, boolean directRun) {
+		if (directRun) {
+			getNavigation().stop();
+			getMoveControl().setWantedPosition(wp.x, wp.y, wp.z, speed);
+			lastNavGoal = null;
+			return;
+		}
+		if (lastNavGoal == null || lastNavGoal.distanceToSqr(wp) > 1.8 * 1.8 || getNavigation().isDone() || tickCount % 12 == 0) {
+			lastNavGoal = wp;
+			getNavigation().moveTo(wp.x, wp.y, wp.z, speed);
+		}
+	}
+
+	/** Проверяет, что на уровне ног (y + 0.5) и груди (y + 1.4) по прямой к цели нет стен/колонн/косяков. */
+	private boolean clearFootPath(ServerLevel l, Vec3 to) {
+		Vec3 fromLow = new Vec3(getX(), getY() + 0.5, getZ());
+		Vec3 toLow = new Vec3(to.x, to.y + 0.5, to.z);
+		if (l.clip(new ClipContext(fromLow, toLow, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, this)).getType() != HitResult.Type.MISS) {
+			return false;
+		}
+		// Проверяем с боковыми отступами ±0.45 (ширина хитбокса), чтобы не чиркать плечом по углу двери!
+		Vec3 dir = toLow.subtract(fromLow);
+		double len = dir.horizontalDistance();
+		if (len < 0.1) return true;
+		double px = (-dir.z / len) * 0.45, pz = (dir.x / len) * 0.45;
+		boolean leftOk = l.clip(new ClipContext(fromLow.add(px, 0, pz), toLow.add(px, 0, pz), ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, this)).getType() == HitResult.Type.MISS;
+		boolean rightOk = l.clip(new ClipContext(fromLow.add(-px, 0, -pz), toLow.add(-px, 0, -pz), ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, this)).getType() == HitResult.Type.MISS;
+		return leftOk && rightOk;
+	}
+
+	private void playChaseSound(ServerLevel l) {
+		l.playSound(null, getX(), getY() + 1.5, getZ(), ModSounds.ROOM4_SW_CHASE, SoundSource.HOSTILE, 1.0f, 1.0f);
+	}
+
+	/** Останавливаем длинные звуки Скинволкера (погоня / notice) у всех игроков в комнате 4, чтобы звук не висел после исчезновения! */
+	public static void stopChaseSounds(ServerLevel l) {
+		var chaseId = BuiltInRegistries.SOUND_EVENT.getKey(ModSounds.ROOM4_SW_CHASE);
+		var noticeId = BuiltInRegistries.SOUND_EVENT.getKey(ModSounds.ROOM4_SW_NOTICE);
+		var splitId = BuiltInRegistries.SOUND_EVENT.getKey(ModSounds.ROOM4_SPLIT);
+		for (ServerPlayer p : l.players()) {
+			if (!Room4Power.in(p)) continue;
+			p.connection.send(new ClientboundStopSoundPacket(chaseId, SoundSource.HOSTILE));
+			p.connection.send(new ClientboundStopSoundPacket(noticeId, SoundSource.HOSTILE));
+			p.connection.send(new ClientboundStopSoundPacket(splitId, SoundSource.MASTER));
 		}
 	}
 
 	private void hitAndVanish(ServerLevel l, ServerPlayer target) {
-		// Скример Скинволкера (kind = 2) + звук
 		if (ServerPlayNetworking.canSend(target, HubPayloads.Room4Fx.TYPE)) {
 			ServerPlayNetworking.send(target, new HubPayloads.Room4Fx(2));
 		}
 		target.connection.send(new ClientboundSoundPacket(BuiltInRegistries.SOUND_EVENT.wrapAsHolder(ModSounds.ROOM4_SW_JUMPSCARE),
 				SoundSource.MASTER, target.getX(), target.getEyeY(), target.getZ(), 1.0f, 0.95f, l.getRandom().nextLong()));
-		// В мирном режиме mobAttack обнуляется — бьём magic/generic, чтобы гарантированно снять ровно 10 HP (5 сердец)
 		DamageSource src = l.getDifficulty() == Difficulty.PEACEFUL ? damageSources().generic() : damageSources().mobAttack(this);
 		target.hurtServer(l, src, 10.0f);
+		if (panicHunt) {
+			// В аварийной охоте лифта не исчезает: короткая пауза 2.25 с после удара и снова несётся за выжившими!
+			panicHitCd = 45;
+			chaseSoundTicks = 115;
+			getNavigation().stop();
+			l.sendParticles(ParticleTypes.LARGE_SMOKE, getX(), getY() + 1.2, getZ(), 12, 0.4, 0.6, 0.4, 0.02);
+			return;
+		}
+		stopChaseSounds(l);
 		vanish(l);
 	}
 
 	private void giveUp(ServerLevel l) {
+		stopChaseSounds(l);
 		l.playSound(null, getX(), getY() + 1.5, getZ(), ModSounds.ROOM4_SW_RELEASE, SoundSource.HOSTILE, 1.0f, 1.0f);
 		vanish(l);
 	}
 
 	public void vanish(ServerLevel l) {
+		stopChaseSounds(l);
 		l.sendParticles(ParticleTypes.LARGE_SMOKE, getX(), getY() + 1.2, getZ(), 24, 0.5, 0.8, 0.5, 0.03);
 		Room4Final.onSkinwalkerVanished(l.getServer());
 		discard();
@@ -293,9 +450,23 @@ public class SkinwalkerEntity extends PathfinderMob {
 		return best;
 	}
 
+	private ServerPlayer findNearestAnyPrey(ServerLevel l) {
+		ServerPlayer best = null;
+		double bestD = Double.MAX_VALUE;
+		for (ServerPlayer p : l.players()) {
+			if (!isValidPrey(p)) continue;
+			double d = distanceToSqr(p);
+			if (d < bestD) { bestD = d; best = p; }
+		}
+		return best;
+	}
+
 	private boolean isValidPrey(ServerPlayer p) {
 		if (!p.isAlive() || p.isSpectator()) return false;
 		if (debugSpawned) return true;
+		if (panicHunt) {
+			return !p.isCreative() && Room4Power.in(p) && !Room4Final.isDeadOrGhost(p.getUUID()) && !Room4Final.inLiftCabin(p.getX(), p.getZ());
+		}
 		return !p.isCreative() && Room4Power.in(p) && !Room4Final.inSafeExit(p.getX(), p.getZ());
 	}
 

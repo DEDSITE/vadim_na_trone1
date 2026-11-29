@@ -14,6 +14,7 @@ import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.particles.DustParticleOptions;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.network.protocol.game.ClientboundBlockUpdatePacket;
 import net.minecraft.network.protocol.game.ClientboundSoundPacket;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
@@ -210,36 +211,61 @@ public final class Room4Operator {
 		clearEntities();
 	}
 
-	/** Маскирует лифт и панель кода глухой стеной обоев (если !found) или проявляет их (если found). */
+	/** Вычисляет блок коробки лифта (все 4 стены): в замаскированном виде — сплошные обои, в проявленном — камень + двери + панель кода. */
+	private static BlockState liftBlockAt(int x, int y, int z, int cx, int cz, boolean revealed, boolean open) {
+		if (!revealed) {
+			return ((y == Room4.FLOOR + 1) ? Room4Blocks.WALL_BASE : Room4Blocks.WALL).defaultBlockState();
+		}
+		if (z == cz + 2) {
+			if ((x == cx - 1 || x == cx) && (y == Room4.FLOOR + 1 || y == Room4.FLOOR + 2)) {
+				return Blocks.IRON_DOOR.defaultBlockState()
+						.setValue(DoorBlock.FACING, Direction.NORTH)
+						.setValue(DoorBlock.HALF, y == Room4.FLOOR + 1 ? DoubleBlockHalf.LOWER : DoubleBlockHalf.UPPER)
+						.setValue(DoorBlock.HINGE, x == cx ? DoorHingeSide.RIGHT : DoorHingeSide.LEFT)
+						.setValue(DoorBlock.OPEN, open);
+			}
+			if (x == cx + 1 && y == Room4.FLOOR + 2) {
+				return Room4Blocks.KEYPAD.defaultBlockState()
+						.setValue(Room4Blocks.Keypad.FACING, Direction.SOUTH)
+						.setValue(Room4Blocks.Keypad.OPEN, open);
+			}
+		}
+		return ((y == Room4.FLOOR + 5) ? Blocks.POLISHED_ANDESITE : Blocks.SMOOTH_STONE).defaultBlockState();
+	}
+
+	/** Маскирует ВСЮ коробку лифта (все 4 стены) обоями, если !found, или проявляет настоящий лифт и панель кода, если found. */
 	public static void applyExitWall(ServerLevel l, boolean found) {
 		int cx = (int) Math.floor(Room4.LIFT.x), cz = (int) Math.floor(Room4.LIFT.z);
-		if (!found) {
-			// глухая стена из жёлтых обоев закрывает всю южную грань лифта (двери + панель кода)
-			for (int x = cx - 2; x <= cx + 2; x++) {
+		boolean open = found && Room4Signal.unlocked(l.getServer());
+		for (int x = cx - 2; x <= cx + 2; x++) {
+			for (int z = cz - 2; z <= cz + 2; z++) {
+				boolean edge = x == cx - 2 || x == cx + 2 || z == cz - 2 || z == cz + 2;
+				if (!edge) continue;
 				for (int y = Room4.FLOOR + 1; y < Room4.TOP; y++) {
-					Block b = (y == Room4.FLOOR + 1) ? Room4Blocks.WALL_BASE : Room4Blocks.WALL;
-					l.setBlock(new BlockPos(x, y, cz + 2), b.defaultBlockState(), Block.UPDATE_CLIENTS);
+					l.setBlock(new BlockPos(x, y, z), liftBlockAt(x, y, z, cx, cz, found, open), Block.UPDATE_CLIENTS);
 				}
 			}
-		} else {
-			// проявляем фасад лифта: гладкий камень, железные двери и панель кода
-			for (int x = cx - 2; x <= cx + 2; x++) {
+		}
+	}
+
+	/**
+	 * Клиентский «рентген» лифта СТРОГО одному Оператору:
+	 * при включённом ночном режиме (show=true) он видит настоящий лифт без обоев (камень, двери, панель),
+	 * при выключении (show=false) — обратно обычные жёлтые обои. Остальные игроки видят только обои!
+	 */
+	private static void sendLiftPreview(ServerLevel l, ServerPlayer op, boolean show) {
+		int cx = (int) Math.floor(Room4.LIFT.x), cz = (int) Math.floor(Room4.LIFT.z);
+		boolean open = Room4Signal.unlocked(l.getServer());
+		for (int x = cx - 2; x <= cx + 2; x++) {
+			for (int z = cz - 2; z <= cz + 2; z++) {
+				boolean edge = x == cx - 2 || x == cx + 2 || z == cz - 2 || z == cz + 2;
+				if (!edge) continue;
 				for (int y = Room4.FLOOR + 1; y < Room4.TOP; y++) {
-					Block b = (y == Room4.FLOOR + 5) ? Blocks.POLISHED_ANDESITE : Blocks.SMOOTH_STONE;
-					l.setBlock(new BlockPos(x, y, cz + 2), b.defaultBlockState(), Block.UPDATE_CLIENTS);
+					BlockPos bp = new BlockPos(x, y, z);
+					BlockState st = show ? liftBlockAt(x, y, z, cx, cz, true, open) : l.getBlockState(bp);
+					op.connection.send(new ClientboundBlockUpdatePacket(bp, st));
 				}
 			}
-			boolean open = Room4Signal.unlocked(l.getServer());
-			BlockState lo = Blocks.IRON_DOOR.defaultBlockState()
-					.setValue(DoorBlock.FACING, Direction.NORTH)
-					.setValue(DoorBlock.HALF, DoubleBlockHalf.LOWER)
-					.setValue(DoorBlock.OPEN, open);
-			for (int x : new int[]{cx - 1, cx}) {
-				BlockState d = lo.setValue(DoorBlock.HINGE, x == cx ? DoorHingeSide.RIGHT : DoorHingeSide.LEFT);
-				l.setBlock(new BlockPos(x, Room4.FLOOR + 1, cz + 2), d, Block.UPDATE_CLIENTS);
-				l.setBlock(new BlockPos(x, Room4.FLOOR + 2, cz + 2), d.setValue(DoorBlock.HALF, DoubleBlockHalf.UPPER), Block.UPDATE_CLIENTS);
-			}
-			Room4Signal.placeKeypad(l);
 		}
 	}
 
@@ -275,7 +301,13 @@ public final class Room4Operator {
 			return InteractionResult.SUCCESS;
 		});
 		ServerPlayNetworking.registerGlobalReceiver(HubPayloads.Room4CamState.TYPE,
-				(p, ctx) -> ctx.server().execute(() -> nightOn.put(ctx.player().getUUID(), p.night())));
+				(p, ctx) -> ctx.server().execute(() -> {
+					ServerPlayer sp = ctx.player();
+					nightOn.put(sp.getUUID(), p.night());
+					if (sp.level() instanceof ServerLevel sl && sl.dimension() == Places.ROOMS && isOperator(sp) && !state(ctx.server()).exitFound) {
+						sendLiftPreview(sl, sp, p.night());
+					}
+				}));
 	}
 
 	/** Видимость скрытых меток и скрытого выхода через EntityVisibilityMixin: видит только Оператор. */
@@ -285,6 +317,10 @@ public final class Room4Operator {
 
 	public static boolean isOperator(ServerPlayer p) {
 		return Room4Power.role(p) == Room4Power.OPERATOR;
+	}
+
+	public static boolean isNightOn(ServerPlayer p) {
+		return Boolean.TRUE.equals(nightOn.get(p.getUUID())) && p.getMainHandItem().is(ModItems.CAMERA);
 	}
 
 	public static boolean exitFound(MinecraftServer server) {
@@ -311,6 +347,7 @@ public final class Room4Operator {
 
 	private static void holdMark(ServerLevel l, ServerPlayer p, Entity hit) {
 		if (!isOperator(p) && !p.isCreative()) { Room4Power.timed(p, Room4Power.H_NOT_YOURS, 50); return; }
+		if (!isNightOn(p) && !p.isCreative()) return;   // скрытые метки видны и активируются только в ночном режиме
 		int idx = -1;
 		for (var e : markEnt.entrySet()) if (e.getValue()[1] == hit) idx = e.getKey();
 		if (idx < 0) return;
@@ -321,6 +358,7 @@ public final class Room4Operator {
 
 	private static void holdExit(ServerLevel l, ServerPlayer p) {
 		if (!isOperator(p) && !p.isCreative()) { Room4Power.timed(p, Room4Power.H_NOT_YOURS, 50); return; }
+		if (!isNightOn(p) && !p.isCreative()) return;   // скрытый лифт виден и проявляется только в ночном режиме
 		if (state(l.getServer()).exitFound) return;
 		touchHold(p, 2, 0, l.getServer().getTickCount());
 	}
@@ -540,8 +578,13 @@ public final class Room4Operator {
 				if (st.battery == 0) {
 					st.setDirty();
 					nightOn.put(p.getUUID(), false);
+					if (!st.exitFound) sendLiftPreview(l, p, false);
 					Room4Power.timed(p, H_CAM_DEAD, 90);
 				}
+			}
+			// Поддерживаем клиентский «рентген» лифта для Оператора в ночном режиме при подходе к центру
+			if (night && !st.exitFound && now % 20 == 0 && p.distanceToSqr(Room4.LIFT) < 55 * 55) {
+				sendLiftPreview(l, p, true);
 			}
 			int pct = Math.round(st.battery * 100f / MAX_BATTERY);
 			Integer prev = lastBatterySent.get(p.getUUID());
@@ -621,9 +664,12 @@ public final class Room4Operator {
 		if (h != null && l.getServer().getTickCount() - h.lastTick <= 6) return -1;   // идёт полоска-плёнка, не перебиваем
 		compute(l);
 		OState st = state(l.getServer());
-		if (!st.exitFound && p.distanceToSqr(new Vec3(Room4.LIFT.x, Room4.FLOOR + 2, Room4.LIFT.z + 2.5)) < 4.0 * 4.0) return H_EXIT_HINT;
-		for (int i = 0; i < markSpots.size(); i++) {
-			if (!st.litMarks.contains(i) && p.distanceToSqr(markPos(markSpots.get(i))) < 3.5 * 3.5) return H_MARK;
+		boolean nv = isNightOn(p) || p.isCreative();
+		if (nv && !st.exitFound && p.distanceToSqr(new Vec3(Room4.LIFT.x, Room4.FLOOR + 2, Room4.LIFT.z + 2.5)) < 4.0 * 4.0) return H_EXIT_HINT;
+		if (nv) {
+			for (int i = 0; i < markSpots.size(); i++) {
+				if (!st.litMarks.contains(i) && p.distanceToSqr(markPos(markSpots.get(i))) < 3.5 * 3.5) return H_MARK;
+			}
 		}
 		for (int k = 0; k < outlets.length; k++) {
 			if (outlets[k] != null && p.distanceToSqr(Vec3.atCenterOf(outlets[k])) < 3.2 * 3.2) return H_OUTLET;

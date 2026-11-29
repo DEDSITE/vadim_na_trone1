@@ -56,6 +56,14 @@ public final class Room4 {
 
 	private static Layout layout;
 	private static final List<Flicker> flickers = new ArrayList<>();
+	private static boolean panicLightsActive = false;
+	private static final boolean[] panicCellDark = new boolean[N * N];
+	private static final long[] panicCellNext = new long[N * N];
+	private static final int[] panicCellBurst = new int[N * N];
+	@SuppressWarnings("unchecked")
+	private static List<BlockPos>[] cellLamps;
+	private static long cellLampsSeed = Long.MIN_VALUE;
+	private static long lastPanicSoundTick = 0L;
 
 	private Room4() {}
 
@@ -190,6 +198,70 @@ public final class Room4 {
 	}
 
 	static boolean inside(int i, int j, int i0, int i1, int j0, int j1) { return i >= i0 && i <= i1 && j >= j0 && j <= j1; }
+
+	/**
+	 * Умный поиск пути для Скинволкера по сетке комнат лабиринта (BFS 15×15):
+	 * находит кратчайший путь сквозь проёмы и возвращает ближайшую целевую точку (дверной проём или центр следующей клетки),
+	 * чтобы моб никогда не упирался в стены.
+	 */
+	public static Vec3 nextStepTowards(ServerLevel l, Vec3 from, Vec3 to, boolean avoidExit) {
+		Layout lay = layout(l);
+		int si = Math.max(0, Math.min(N - 1, (int) Math.floor((from.x - X0) / CELL)));
+		int sj = Math.max(0, Math.min(N - 1, (int) Math.floor((from.z - Z0) / CELL)));
+		int ti = Math.max(0, Math.min(N - 1, (int) Math.floor((to.x - X0) / CELL)));
+		int tj = Math.max(0, Math.min(N - 1, (int) Math.floor((to.z - Z0) / CELL)));
+		if (si == ti && sj == tj) return to;
+
+		int[][] prev = new int[N][N];
+		for (int[] row : prev) java.util.Arrays.fill(row, -1);
+		java.util.ArrayDeque<int[]> q = new java.util.ArrayDeque<>();
+		q.add(new int[]{si, sj});
+		prev[si][sj] = -2;
+		int[][] dirs = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+		boolean found = false;
+		while (!q.isEmpty()) {
+			int[] cur = q.poll();
+			int ci = cur[0], cj = cur[1];
+			if (ci == ti && cj == tj) { found = true; break; }
+			for (int[] d : dirs) {
+				int ni = ci + d[0], nj = cj + d[1];
+				if (ni < 0 || nj < 0 || ni >= N || nj >= N || prev[ni][nj] != -1) continue;
+				if (avoidExit && !(ni == ti && nj == tj) && inside(ni, nj, MID0, MID1, MID0, MID1)) continue;
+				// Проверяем, снята ли стена между (ci, cj) и (ni, nj)
+				boolean pass = (ni != ci) ? !lay.wallV[Math.max(ci, ni)][cj] : !lay.wallH[ci][Math.max(cj, nj)];
+				if (!pass) continue;
+				prev[ni][nj] = ci * N + cj;
+				q.add(new int[]{ni, nj});
+			}
+		}
+		if (!found) return to;
+
+		// Откатываемся от цели к первому шагу из (si, sj)
+		int ci = ti, cj = tj;
+		while (true) {
+			int p = prev[ci][cj];
+			int pi = p / N, pj = p % N;
+			if (pi == si && pj == sj) break;
+			ci = pi;
+			cj = pj;
+		}
+		// Вычисляем точную середину проёма между (si, sj) и (ci, cj) (прямо на линии проёма, чтобы не цепляться за косяк)
+		double gx, gz;
+		if (ci != si) {
+			int wx = Math.max(si, ci);
+			gx = X0 + wx * CELL + 0.5;
+			gz = Z0 + sj * CELL + lay.gapVOff[wx][sj] + lay.gapVW[wx][sj] * 0.5;
+		} else {
+			int wz = Math.max(sj, cj);
+			gx = X0 + si * CELL + lay.gapHOff[si][wz] + lay.gapHW[si][wz] * 0.5;
+			gz = Z0 + wz * CELL + 0.5;
+		}
+		Vec3 gap = new Vec3(gx, FLOOR + 1, gz);
+		if (from.distanceToSqr(gap) < 2.6 * 2.6) {
+			return new Vec3(X0 + ci * CELL + 5.5, FLOOR + 1, Z0 + cj * CELL + 5.5);
+		}
+		return gap;
+	}
 
 	/** Отладка: центр клетки тёмной зоны n (1..4), не островок света. */
 	public static Vec3 darkSpot(ServerLevel l, int n) {
@@ -380,7 +452,14 @@ public final class Room4 {
 		List<ServerPlayer> here = new ArrayList<>();
 		for (ServerPlayer p : l.players()) if (inRoom4(p.getX(), p.getZ())) here.add(p);
 		if (here.isEmpty()) return;
-		layout(l);
+		Layout lay = layout(l);
+		boolean panic = Room4Final.isEscapePanic(server);
+		if (panic) {
+			panicLightsTick(l, lay, here, server.getTickCount());
+			return;
+		}
+		if (panicLightsActive) restoreAllLamps(l);
+
 		Random r = new Random();
 		for (Flicker f : flickers) {
 			int sec = Room4.sector(Math.min(N - 1, (f.pos.getX() - X0) / CELL), Math.min(N - 1, (f.pos.getZ() - Z0) / CELL));
@@ -404,6 +483,116 @@ public final class Room4 {
 				if (s.is(Room4Blocks.LAMP) && !s.getValue(Room4Blocks.Lamp.LIT)) toggle(l, f.pos);
 				f.step = -1;
 				f.wait = 120 + r.nextInt(600);
+			}
+		}
+	}
+
+	@SuppressWarnings("unchecked")
+	private static void ensureCellLamps(Layout lay) {
+		if (cellLamps != null && cellLampsSeed == lay.seed) return;
+		cellLampsSeed = lay.seed;
+		cellLamps = new List[N * N];
+		for (int idx = 0; idx < N * N; idx++) cellLamps[idx] = new ArrayList<>();
+		for (BlockPos p : lay.lamps) {
+			if (lay.broken.contains(p)) continue;
+			// Лампы прямо внутри кабины лифта оставляем гореть маячком
+			if (Math.abs(p.getX() + 0.5 - LIFT.x) <= 2.3 && Math.abs(p.getZ() + 0.5 - LIFT.z) <= 2.3) continue;
+			int ci = Math.max(0, Math.min(N - 1, (p.getX() - X0) / CELL));
+			int cj = Math.max(0, Math.min(N - 1, (p.getZ() - Z0) / CELL));
+			cellLamps[ci * N + cj].add(p);
+		}
+	}
+
+	/** Аварийная паника после ввода кода лифта: свет в разнобой моргает и гаснет волнами по всей карте! */
+	private static void panicLightsTick(ServerLevel l, Layout lay, List<ServerPlayer> here, long now) {
+		ensureCellLamps(lay);
+		Random r = new Random();
+		if (!panicLightsActive) {
+			panicLightsActive = true;
+			for (int idx = 0; idx < N * N; idx++) {
+				panicCellDark[idx] = r.nextFloat() < 0.55f;
+				panicCellBurst[idx] = r.nextInt(3) == 0 ? 3 + r.nextInt(4) : 0;
+				panicCellNext[idx] = now + 4 + r.nextInt(45);
+				setCellLit(l, idx, !panicCellDark[idx]);
+			}
+			return;
+		}
+		for (int ci = 0; ci < N; ci++) {
+			double cx = X0 + ci * CELL + 5.0;
+			for (int cj = 0; cj < N; cj++) {
+				int idx = ci * N + cj;
+				if (now < panicCellNext[idx] || cellLamps[idx].isEmpty()) continue;
+				double cz = Z0 + cj * CELL + 5.0;
+				boolean near = false;
+				for (ServerPlayer p : here) {
+					double dx = p.getX() - cx, dz = p.getZ() - cz;
+					if (dx * dx + dz * dz < 56.0 * 56.0) { near = true; break; }
+				}
+				if (!near) {
+					panicCellNext[idx] = now + 20 + r.nextInt(25);
+					continue;
+				}
+				if (panicCellBurst[idx] > 0) {
+					panicCellBurst[idx]--;
+					panicCellDark[idx] = !panicCellDark[idx];
+					setCellLit(l, idx, !panicCellDark[idx]);
+					if (now - lastPanicSoundTick >= 6 && r.nextFloat() < 0.35f) {
+						BlockPos lp = cellLamps[idx].get(0);
+						if (anyWithin(here, lp, 24.0)) {
+							lastPanicSoundTick = now;
+							l.playSound(null, lp.getX() + 0.5, lp.getY() - 0.5, lp.getZ() + 0.5, ModSounds.ROOM4_BLINK, SoundSource.BLOCKS, 0.75f, 0.85f + r.nextFloat() * 0.3f);
+						}
+					}
+					if (panicCellBurst[idx] == 0) {
+						// Задерживаемся в темноте (2.5–5.5 с) или на свету (1.5–3.5 с), чтобы улыбаки реально душили бегущих!
+						boolean goDark = r.nextFloat() < 0.62f;
+						panicCellDark[idx] = goDark;
+						setCellLit(l, idx, !goDark);
+						panicCellNext[idx] = now + (goDark ? (50 + r.nextInt(65)) : (30 + r.nextInt(45)));
+					} else {
+						panicCellNext[idx] = now + 2 + r.nextInt(3);
+					}
+				} else {
+					// Старт новой серии хаотичного мигания
+					panicCellBurst[idx] = 2 + r.nextInt(5);
+					panicCellNext[idx] = now + 2;
+				}
+			}
+		}
+	}
+
+	private static boolean anyWithin(List<ServerPlayer> here, BlockPos p, double r) {
+		double r2 = r * r;
+		for (ServerPlayer pl : here) if (pl.distanceToSqr(p.getX() + 0.5, p.getY(), p.getZ() + 0.5) < r2) return true;
+		return false;
+	}
+
+	private static void setCellLit(ServerLevel l, int idx, boolean lit) {
+		for (BlockPos p : cellLamps[idx]) {
+			BlockState s = l.getBlockState(p);
+			if (s.is(Room4Blocks.LAMP) && s.getValue(Room4Blocks.Lamp.LIT) != lit) {
+				l.setBlock(p, s.setValue(Room4Blocks.Lamp.LIT, lit), Block.UPDATE_CLIENTS);
+			}
+		}
+	}
+
+	/** Находится ли клетка сейчас в темноте во время аварийной паники лифта? */
+	public static boolean isPanicCellDark(double x, double z) {
+		if (!panicLightsActive) return false;
+		int ci = (int) Math.floor((x - X0) / CELL), cj = (int) Math.floor((z - Z0) / CELL);
+		if (ci < 0 || cj < 0 || ci >= N || cj >= N) return false;
+		return panicCellDark[ci * N + cj];
+	}
+
+	/** Восстанавливает ровный свет на всех живых лампах после окончания паники / сброса. */
+	public static void restoreAllLamps(ServerLevel l) {
+		panicLightsActive = false;
+		Layout lay = layout(l);
+		for (BlockPos p : lay.lamps) {
+			if (lay.broken.contains(p)) continue;
+			BlockState s = l.getBlockState(p);
+			if (s.is(Room4Blocks.LAMP) && !s.getValue(Room4Blocks.Lamp.LIT)) {
+				l.setBlock(p, s.setValue(Room4Blocks.Lamp.LIT, true), Block.UPDATE_CLIENTS);
 			}
 		}
 	}

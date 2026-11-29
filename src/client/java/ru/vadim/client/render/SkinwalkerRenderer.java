@@ -39,12 +39,12 @@ public class SkinwalkerRenderer extends MobRenderer<SkinwalkerEntity, Skinwalker
 			public void submit(PoseStack pose, SubmitNodeCollector out, int light, SkinwalkerRenderState st, float yRot, float xRot) {
 				if (st.phase == SkinwalkerEntity.P_DISGUISE || st.morph <= 0.02f) return;
 				int overlay = LivingEntityRenderer.getOverlayCoords(st, 0.0f);
-				// 4 длинные чёрные паучьи ноги
-				out.submitModel(legsModel, st, pose, RenderTypes.entitySolid(LEGS_TEX), light, overlay, -1, null);
+				// ВАЖНО: 7-й аргумент submitModel — это outlineColor (0 = без свечения сквозь стены!)
+				out.submitModel(legsModel, st, pose, RenderTypes.entitySolid(LEGS_TEX), light, overlay, 0, null);
 				// В фазе погони — чёрная голова + светящиеся белые глаза
 				if (st.phase == SkinwalkerEntity.P_CHASE) {
-					out.submitModel(headModel, st, pose, RenderTypes.entitySolid(HEAD_TEX), light, overlay, -1, null);
-					out.submitModel(eyesModel, st, pose, RenderTypes.eyes(EYES_TEX), LightTexture.FULL_BRIGHT, overlay, -1, null);
+					out.submitModel(headModel, st, pose, RenderTypes.entitySolid(HEAD_TEX), light, overlay, 0, null);
+					out.submitModel(eyesModel, st, pose, RenderTypes.eyes(EYES_TEX), LightTexture.FULL_BRIGHT, overlay, 0, null);
 				}
 			}
 		});
@@ -70,6 +70,10 @@ public class SkinwalkerRenderer extends MobRenderer<SkinwalkerEntity, Skinwalker
 
 	private static Identifier resolvePlayerSkin(UUID id) {
 		Minecraft mc = Minecraft.getInstance();
+		if (id != null && mc.getConnection() != null) {
+			var info = mc.getConnection().getPlayerInfo(id);
+			if (info != null) return info.getSkin().body().texturePath();
+		}
 		if (mc.level != null && id != null) {
 			if (mc.level.getPlayerByUUID(id) instanceof AbstractClientPlayer ap) {
 				return ap.getSkin().body().texturePath();

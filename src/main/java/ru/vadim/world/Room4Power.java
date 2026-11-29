@@ -63,7 +63,7 @@ import java.util.UUID;
 public final class Room4Power {
 	public static final int ELECTRIC = 0, SIGNAL = 1, OPERATOR = 2;
 	public static final int H_ROLE_E = 70, H_ROLE_S = 71, H_ROLE_O = 72, H_NOT_YOURS = 73, H_FUSE = 74, H_BOX = 75, H_BOX_NEED = 76,
-			H_POWERED = 77, H_SHORT = 78, H_FUSE_GOT = 79;
+			H_POWERED = 77, H_SHORT = 78, H_FUSE_GOT = 79, H_FUSE_GIVE_E = 97, H_FUSE_MARKED = 98, H_FUSE_GIVEN = 99;
 	static final String TAG = "vadim_r4", FUSE_TAG = "vadim_r4_fuse", SMILER_TAG = "vadim_r4_smiler";
 	/** Порог перегрузки (стрелка в красном). */
 	public static final int OVERLOAD = 90;
@@ -77,7 +77,8 @@ public final class Room4Power {
 	static final int[] mask = new int[3];
 	static final long[] blackoutUntil = new long[3], nextBlackout = new long[3];
 	static final Map<Integer, Entity[]> fuseEnt = new HashMap<>();
-	static final Map<UUID, Smiler> smilers = new HashMap<>();
+	static final Map<UUID, SmilerPack> smilers = new HashMap<>();
+	static final Map<UUID, Long> screamCooldownUntil = new HashMap<>();
 	static final Map<UUID, int[]> timedHint = new HashMap<>();   // {код, до какого тика}
 	static final Map<UUID, Integer> lastHint = new HashMap<>();
 	static final List<Entity> live = new ArrayList<>();
@@ -86,9 +87,15 @@ public final class Room4Power {
 
 	static final class Smiler {
 		Display.ItemDisplay d;
-		int darkTicks, cd, age;
-		boolean screamed;
+		int cd, age;
 		Vec3 pos;
+	}
+
+	/** Группа из 1–3 Улыбак, окружающих игрока в темноте (анти-стан скримеров — общий кулдаун 10 с). */
+	static final class SmilerPack {
+		int darkTicks;
+		int lightGrace;
+		final List<Smiler> list = new ArrayList<>();
 	}
 
 	// ======================================================================= планировка щитков, предохранителей, рубильников
@@ -173,10 +180,25 @@ public final class Room4Power {
 			if (e.getTags().contains(FUSE_TAG) || e.getTags().contains(SMILER_TAG)) e.discard();
 		});
 		UseEntityCallback.EVENT.register((player, level, hand, entity, hit) -> {
-			if (level.dimension() != Places.ROOMS || !entity.getTags().contains(FUSE_TAG)) return InteractionResult.PASS;
-			if (level.isClientSide() || !(player instanceof ServerPlayer sp) || hand != InteractionHand.MAIN_HAND) return InteractionResult.SUCCESS;
-			takeFuse((ServerLevel) level, sp, entity);
-			return InteractionResult.SUCCESS;
+			if (level.dimension() != Places.ROOMS) return InteractionResult.PASS;
+			if (entity.getTags().contains(FUSE_TAG)) {
+				if (level.isClientSide() || !(player instanceof ServerPlayer sp) || hand != InteractionHand.MAIN_HAND) return InteractionResult.SUCCESS;
+				takeFuse((ServerLevel) level, sp, entity);
+				return InteractionResult.SUCCESS;
+			}
+			// Связист (или любой) передаёт предохранитель ПКМ прямо Электрику
+			if (entity instanceof ServerPlayer target && hand == InteractionHand.MAIN_HAND && player instanceof ServerPlayer sp
+					&& sp.getMainHandItem().is(ModItems.FUSE) && role(target) == ELECTRIC && in(sp)) {
+				if (!level.isClientSide()) {
+					sp.getMainHandItem().shrink(1);
+					if (!target.getInventory().add(new ItemStack(ModItems.FUSE))) target.drop(new ItemStack(ModItems.FUSE), false);
+					((ServerLevel) level).playSound(null, target.getX(), target.getY(), target.getZ(), SoundEvents.ITEM_PICKUP, SoundSource.PLAYERS, 0.7f, 1.3f);
+					timed(sp, H_FUSE_GIVEN, 60);
+					timed(target, H_FUSE_GOT, 60);
+				}
+				return InteractionResult.SUCCESS;
+			}
+			return InteractionResult.PASS;
 		});
 		UseBlockCallback.EVENT.register((player, level, hand, hit) -> {
 			if (level.dimension() != Places.ROOMS || !level.getBlockState(hit.getBlockPos()).is(Room4Blocks.FUSEBOX)) return InteractionResult.PASS;
@@ -242,7 +264,22 @@ public final class Room4Power {
 		int idx = -1;
 		for (var e : fuseEnt.entrySet()) if (e.getValue()[1] == hit) idx = e.getKey();
 		if (idx < 0) return;
-		if (role(p) != ELECTRIC && !p.isCreative()) { timed(p, H_NOT_YOURS, 60); return; }
+		int r = role(p);
+		// Оператор в ночном режиме может подсветить предохранитель золотым маячком для команды!
+		if (r == OPERATOR && !p.isCreative()) {
+			if (Room4Operator.isNightOn(p)) {
+				Entity[] es = fuseEnt.get(idx);
+				if (es != null && es[0] != null) {
+					es[0].setGlowingTag(true);
+					l.playSound(null, es[0].getX(), es[0].getY(), es[0].getZ(), SoundEvents.AMETHYST_BLOCK_CHIME, SoundSource.BLOCKS, 0.9f, 1.3f);
+					timed(p, H_FUSE_MARKED, 70);
+				}
+			} else {
+				timed(p, H_NOT_YOURS, 60);
+			}
+			return;
+		}
+		if (r != ELECTRIC && r != SIGNAL && !p.isCreative()) { timed(p, H_NOT_YOURS, 60); return; }
 		PState st = state(l.getServer());
 		if (st.picked.contains(idx)) return;
 		st.picked.add(idx);
@@ -250,7 +287,7 @@ public final class Room4Power {
 		for (Entity e : fuseEnt.remove(idx)) { if (e != null) { live.remove(e); e.discard(); } }
 		if (!p.getInventory().add(new ItemStack(ModItems.FUSE))) p.drop(new ItemStack(ModItems.FUSE), false);
 		l.playSound(null, p.getX(), p.getY(), p.getZ(), SoundEvents.ITEM_PICKUP, SoundSource.PLAYERS, 0.6f, 1.2f);
-		timed(p, H_FUSE_GOT, 50);
+		timed(p, r == SIGNAL ? H_FUSE_GIVE_E : H_FUSE_GOT, 80);
 	}
 
 	private static int sectorOfBox(BlockPos pos) {
@@ -457,8 +494,12 @@ public final class Room4Power {
 	// ======================================================================= улыбаки
 
 	private static boolean darkForSmiler(ServerLevel l, ServerPlayer p) {
-		for (int s = 0; s < 3; s++) if (p.distanceToSqr(Room4.spawn(s)) < 5.5 * 5.5) return false;
+		if (Room4Final.inLiftCabin(p.getX(), p.getZ())) return false;
 		BlockPos eye = BlockPos.containing(p.getEyePosition());
+		if (Room4Final.isEscapePanic(l.getServer())) {
+			return l.getBrightness(LightLayer.BLOCK, eye) <= 6 || Room4.isPanicCellDark(p.getX(), p.getZ());
+		}
+		for (int s = 0; s < 3; s++) if (p.distanceToSqr(Room4.spawn(s)) < 5.5 * 5.5) return false;
 		if (l.getBrightness(LightLayer.BLOCK, eye) > 4) return false;
 		int s = sectorOf(p);
 		return Room4.smilerZone(l, p.getX(), p.getZ()) || blackedOut(l.getServer(), s);
@@ -467,60 +508,87 @@ public final class Room4Power {
 	private static void smilersTick(ServerLevel l, List<ServerPlayer> here, long now) {
 		for (UUID id : new ArrayList<>(smilers.keySet())) if (l.getServer().getPlayerList().getPlayer(id) == null || !here.contains(l.getServer().getPlayerList().getPlayer(id)))
 			dissolve(l, id, null);
+		boolean panic = Room4Final.isEscapePanic(l.getServer());
 		for (ServerPlayer p : here) {
 			if (p.isSpectator() || p.isCreative()) { dissolve(l, p.getUUID(), p); continue; }
-			Smiler sm = smilers.computeIfAbsent(p.getUUID(), u -> new Smiler());
-			if (!darkForSmiler(l, p)) {
-				sm.darkTicks = 0;
-				if (sm.d != null) dissolve(l, p.getUUID(), p);
-				continue;
-			}
-			sm.darkTicks++;
-			if (sm.d == null) {
-				if (sm.darkTicks < 30) continue;
-				spawnSmiler(l, p, sm);
-				continue;
-			}
-			sm.age++;
-			if (sm.cd > 0) sm.cd--;
-			Vec3 eye = p.getEyePosition();
-			Vec3 to = eye.subtract(sm.pos);
-			double dist = to.length();
-			if (dist > 1.2) sm.pos = sm.pos.add(to.normalize().scale(Math.min(0.2, dist - 1.2)));   // ~4 бл/с: шагом не уйти, бегом — можно
-			if (dist > 24) { dissolve(l, p.getUUID(), p); continue; }
-			if (sm.age % 2 == 0) {
-				double bob = Math.sin(sm.age * 0.12) * 0.08;
-				sm.d.setPosRotInterpolationDuration(2);
-				sm.d.teleportTo(sm.pos.x, sm.pos.y - 0.8 + bob, sm.pos.z);
-			}
-			if (dist < 2.0 && sm.cd == 0) {
-				if (!sm.screamed) {   // первый удар — скример на весь экран
-					sm.screamed = true;
-					if (ServerPlayNetworking.canSend(p, HubPayloads.Room4Fx.TYPE)) ServerPlayNetworking.send(p, new HubPayloads.Room4Fx(1));
-					p.connection.send(new ClientboundSoundPacket(BuiltInRegistries.SOUND_EVENT.wrapAsHolder(ModSounds.ROOM4_SW_JUMPSCARE),
-							SoundSource.MASTER, p.getX(), p.getEyeY(), p.getZ(), 1f, 1.1f, l.getRandom().nextLong()));
+			SmilerPack pack = smilers.computeIfAbsent(p.getUUID(), u -> new SmilerPack());
+			boolean inDark = darkForSmiler(l, p);
+			if (!inDark) {
+				if (panic && !pack.list.isEmpty() && !Room4Final.inLiftCabin(p.getX(), p.getZ()) && ++pack.lightGrace < 14) {
+					// Во время паники краткое мигание лампы на 0.5 с не сбрасывает улыбак мгновенно
+				} else {
+					pack.darkTicks = 0;
+					pack.lightGrace = 0;
+					if (!pack.list.isEmpty()) dissolve(l, p.getUUID(), p);
+					continue;
 				}
-				p.hurtServer(l, l.damageSources().magic(), 4f);   // 2 сердца
-				sm.cd = 25;
-				l.sendParticles(new DustParticleOptions(0xF3EEDC, 1.2f), sm.pos.x, sm.pos.y - 0.2, sm.pos.z, 8, 0.3, 0.3, 0.3, 0.0);
+			} else {
+				pack.lightGrace = 0;
+				pack.darkTicks++;
+			}
+			// Группа из 1–3 Улыбак с разных сторон (в панике лифта лезут быстрее — с 0.6 с темноты!)
+			int want = panic
+					? (pack.darkTicks >= 55 ? 3 : pack.darkTicks >= 30 ? 2 : pack.darkTicks >= 12 ? 1 : 0)
+					: (pack.darkTicks >= 85 ? 3 : pack.darkTicks >= 50 ? 2 : pack.darkTicks >= 22 ? 1 : 0);
+			while (pack.list.size() < want) {
+				Smiler ns = spawnSmiler(l, p, pack.list.size());
+				if (ns == null) break;
+				pack.list.add(ns);
+			}
+			Vec3 eye = p.getEyePosition();
+			var it = pack.list.iterator();
+			while (it.hasNext()) {
+				Smiler sm = it.next();
+				sm.age++;
+				if (sm.cd > 0) sm.cd--;
+				Vec3 to = eye.subtract(sm.pos);
+				double dist = to.length();
+				// ~4.8 бл/с: шагом не уйти, бегом к свету можно вырваться!
+				if (dist > 1.15) sm.pos = sm.pos.add(to.normalize().scale(Math.min(0.24, dist - 1.15)));
+				if (dist > 26) {
+					live.remove(sm.d);
+					sm.d.discard();
+					it.remove();
+					continue;
+				}
+				if (sm.age % 2 == 0) {
+					double bob = Math.sin(sm.age * 0.14 + sm.hashCode()) * 0.09;
+					sm.d.setPosRotInterpolationDuration(2);
+					sm.d.teleportTo(sm.pos.x, sm.pos.y - 0.8 + bob, sm.pos.z);
+				}
+				if (dist < 2.05 && sm.cd == 0) {
+					// Анти-стан скримерами: скример не чаще раза в 10 с (200 тиков) на игрока!
+					if (now >= screamCooldownUntil.getOrDefault(p.getUUID(), 0L)) {
+						screamCooldownUntil.put(p.getUUID(), now + 200);
+						if (ServerPlayNetworking.canSend(p, HubPayloads.Room4Fx.TYPE)) ServerPlayNetworking.send(p, new HubPayloads.Room4Fx(1));
+						p.connection.send(new ClientboundSoundPacket(BuiltInRegistries.SOUND_EVENT.wrapAsHolder(ModSounds.ROOM4_SW_JUMPSCARE),
+								SoundSource.MASTER, p.getX(), p.getEyeY(), p.getZ(), 1f, 1.1f, l.getRandom().nextLong()));
+					}
+					p.hurtServer(l, l.damageSources().magic(), 6.5f);   // ~3.25 сердца (3 удара = смерть!)
+					sm.cd = 26;
+					l.sendParticles(new DustParticleOptions(0xF3EEDC, 1.2f), sm.pos.x, sm.pos.y - 0.2, sm.pos.z, 8, 0.3, 0.3, 0.3, 0.0);
+				}
 			}
 		}
 	}
 
-	private static void spawnSmiler(ServerLevel l, ServerPlayer p, Smiler sm) {
+	private static Smiler spawnSmiler(ServerLevel l, ServerPlayer p, int index) {
 		Random r = new Random();
 		Vec3 eye = p.getEyePosition();
 		Vec3 at = null;
+		// Распределяем по разным углам вокруг игрока (спереди, слева-сзади, справа-сзади), чтобы отрезали пути
+		double baseAng = Math.toRadians(p.getYRot() + 90.0) + index * (Math.PI * 2.0 / 3.0);
 		for (int t = 0; t < 16 && at == null; t++) {
-			double a = r.nextDouble() * Math.PI * 2, d = 6 + r.nextDouble() * 3;
+			double a = (t < 6 ? baseAng + (r.nextDouble() - 0.5) * 0.9 : r.nextDouble() * Math.PI * 2);
+			double d = 6.5 + r.nextDouble() * 3.5;
 			Vec3 c = eye.add(Math.cos(a) * d, 0, Math.sin(a) * d);
 			if (Room4.inRoom4(c.x, c.z) && l.getBlockState(BlockPos.containing(c)).isAir()) at = c;
 		}
-		if (at == null) return;
+		if (at == null) return null;
+		Smiler sm = new Smiler();
 		sm.pos = at;
 		sm.age = 0;
-		sm.cd = 20;
-		sm.screamed = false;
+		sm.cd = 16;
 		Display.ItemDisplay d = EntityType.ITEM_DISPLAY.create(l, EntitySpawnReason.TRIGGERED);
 		ItemStack st = new ItemStack(Items.PAPER);
 		st.set(DataComponents.ITEM_MODEL, VadimNaTrone.id("room4_smiler"));
@@ -536,20 +604,26 @@ public final class Room4Power {
 		live.add(d);
 		l.addFreshEntity(d);
 		sm.d = d;
-		p.connection.send(new ClientboundSoundPacket(BuiltInRegistries.SOUND_EVENT.wrapAsHolder(ModSounds.ROOM4_DARK),
-				SoundSource.MASTER, p.getX(), p.getEyeY(), p.getZ(), 0.9f, 1f, l.getRandom().nextLong()));
+		if (index == 0) {
+			p.connection.send(new ClientboundSoundPacket(BuiltInRegistries.SOUND_EVENT.wrapAsHolder(ModSounds.ROOM4_DARK),
+					SoundSource.MASTER, p.getX(), p.getEyeY(), p.getZ(), 0.9f, 1f, l.getRandom().nextLong()));
+		}
+		return sm;
 	}
 
-	/** Свет включился (или игрок ушёл): лицо осыпается светлыми «пикселями». */
+	/** Свет включился (или игрок ушёл): все улыбаки осыпаются светлыми «пикселями». */
 	private static void dissolve(ServerLevel l, UUID id, ServerPlayer p) {
-		Smiler sm = smilers.get(id);
-		if (sm == null || sm.d == null) return;
-		Vec3 c = sm.pos;
-		l.sendParticles(new DustParticleOptions(0xF3EEDC, 1.6f), c.x, c.y, c.z, 30, 0.45, 0.45, 0.45, 0.0);
-		l.sendParticles(ParticleTypes.WHITE_ASH, c.x, c.y, c.z, 20, 0.4, 0.4, 0.4, 0.0);
-		live.remove(sm.d);
-		sm.d.discard();
-		sm.d = null;
+		SmilerPack pack = smilers.get(id);
+		if (pack == null || pack.list.isEmpty()) return;
+		for (Smiler sm : pack.list) {
+			if (sm.d == null) continue;
+			Vec3 c = sm.pos;
+			l.sendParticles(new DustParticleOptions(0xF3EEDC, 1.6f), c.x, c.y, c.z, 22, 0.45, 0.45, 0.45, 0.0);
+			l.sendParticles(ParticleTypes.WHITE_ASH, c.x, c.y, c.z, 14, 0.4, 0.4, 0.4, 0.0);
+			live.remove(sm.d);
+			sm.d.discard();
+		}
+		pack.list.clear();
 		if (p != null) p.connection.send(new ClientboundStopSoundPacket(BuiltInRegistries.SOUND_EVENT.getKey(ModSounds.ROOM4_DARK), SoundSource.MASTER));
 	}
 
@@ -569,7 +643,10 @@ public final class Room4Power {
 				for (int k = 0; k < fuses.length && h == 0; k++) if (!st.picked.contains(k) && p.distanceToSqr(fuses[k]) < 2.5 * 2.5) h = H_FUSE;
 				for (int s = 0; s < 3 && h == 0; s++) if (boxes[s] != null && st.powered.get(s) == 0 && p.distanceToSqr(Vec3.atCenterOf(boxes[s])) < 3.2 * 3.2) h = H_BOX;
 			}
-			else if (role(p) == SIGNAL) h = Room4Signal.nearHint(l, p);
+			else if (role(p) == SIGNAL) {
+				for (int k = 0; k < fuses.length && h == 0; k++) if (!st.picked.contains(k) && p.distanceToSqr(fuses[k]) < 2.5 * 2.5) h = H_FUSE;
+				if (h == 0) h = Room4Signal.nearHint(l, p);
+			}
 			else if (role(p) == OPERATOR) {
 				int oh = Room4Operator.nearHint(l, p);
 				if (oh < 0) continue;
@@ -595,6 +672,22 @@ public final class Room4Power {
 
 	public static BlockPos box(ServerLevel l, int s) { compute(l); return boxes[s] == null ? null : boxes[s].relative(boxFacing[s], 2); }
 
+	/** Для локатора Связиста (режим 2 — Щиток): позиция незапитанного щитка сектора s (или null). */
+	public static BlockPos unpoweredBoxPos(ServerLevel l, int s) {
+		compute(l);
+		if (s < 0 || s > 2 || boxes[s] == null) return null;
+		return powered(l.getServer(), s) ? null : boxes[s];
+	}
+
+	/** Для локатора Связиста (режим 3 — Предохранитель): список координат ещё не подобранных предохранителей. */
+	public static List<Vec3> unpickedFuses(ServerLevel l) {
+		compute(l);
+		PState st = state(l.getServer());
+		List<Vec3> out = new ArrayList<>();
+		for (int k = 0; k < fuses.length; k++) if (!st.picked.contains(k) && fuses[k] != null) out.add(fuses[k]);
+		return out;
+	}
+
 	public static void resetAll(ServerLevel l) {
 		PState st = state(l.getServer());
 		for (int s = 0; s < 3; s++) { st.powered.set(s, 0); st.fuses.set(s, 0); mask[s] = 0; blackoutUntil[s] = 0; nextBlackout[s] = 0; }
@@ -606,6 +699,7 @@ public final class Room4Power {
 		placeBoxes(l);
 		Room4Signal.resetAll(l);
 		Room4Operator.resetAll(l);
+		Room4.restoreAllLamps(l);
 		for (int s = 0; s < 3; s++) setSectorLamps(l, s, true);
 	}
 

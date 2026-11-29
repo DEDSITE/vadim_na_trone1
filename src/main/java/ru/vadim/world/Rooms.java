@@ -30,7 +30,7 @@ import java.util.Set;
  * комната 3 «Мини-мир» (Room3.build) и заглушка комнаты 4. Сюда попадают после газа на заводе (ZavodFinal) и при перезаходе после него.
  */
 public final class Rooms {
-	public static final int VERSION = 17;   // 17: бэкрумс — финал 7д и заглушка «КОМНАТА 5»
+	public static final int VERSION = 18;   // 18: бэкрумс — лифт целиком замаскирован обоями (виден Оператору в ночном режиме)
 	public static final String TAG = "vadim_rooms";
 
 	private Rooms() {}
