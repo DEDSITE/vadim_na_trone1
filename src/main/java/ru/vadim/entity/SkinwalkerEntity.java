@@ -234,7 +234,8 @@ public class SkinwalkerEntity extends PathfinderMob {
 			stuckTicks = 0;
 		}
 
-		// Естественное чередование классического шага Стива (4.32 бл/с) и коротких пробежек спринтом (5.61 бл/с)
+		// Естественное чередование классического шага Стива (~4.32 бл/с) и коротких пробежек спринтом (~5.6 бл/с)
+		// ВАЖНО: setSprinting(true) сам добавляет +30% к скорости в Майнкрафте, поэтому базовый модификатор 0.975 даёт ровно ~4.3 / ~5.6 бл/с!
 		if (roamSprintTicks > 0) {
 			roamSprintTicks--;
 		} else if (roamSprintCd > 0) {
@@ -245,7 +246,7 @@ public class SkinwalkerEntity extends PathfinderMob {
 		}
 		boolean sprinting = roamSprintTicks > 0;
 		setSprinting(sprinting);
-		double roamSpeed = sprinting ? 1.27 : 0.98; // ~5.61 бл/с (спринт Стива) / ~4.32 бл/с (шаг Стива)
+		double roamSpeed = 0.975; // шаг: 0.34*0.975*13 ≈ 4.31 бл/с; со спринтом (×1.3): ≈ 5.60 бл/с!
 
 		if (roamGoal != null) {
 			// Если Разлучник ещё выходит из центрального зала (место спавна) — разрешаем BFS вывести его оттуда!
@@ -375,7 +376,8 @@ public class SkinwalkerEntity extends PathfinderMob {
 
 		boolean sees = hasLineOfSight(target);
 		double dist2 = distanceToSqr(target);
-		double chaseSpeed = 1.357; // ~6.0 бл/с: быстрее обычного спринта (5.61), но спринт-прыжком (7.13) убежать реально!
+		setSprinting(false);
+		double chaseSpeed = 1.312; // ~5.8 бл/с: чуть быстрее спринта (5.61), спринт-прыжком (7.13) уверенно уходишь!
 		boolean avoidExit = !debugSpawned && !panicHunt;
 
 		Vec3 dest;
@@ -473,20 +475,23 @@ public class SkinwalkerEntity extends PathfinderMob {
 		l.playSound(null, getX(), getY() + 1.5, getZ(), ModSounds.ROOM4_SW_CHASE, SoundSource.HOSTILE, 1.0f, 1.0f);
 	}
 
-	/** Останавливаем длинные звуки Скинволкера (погоня / notice) у всех игроков в комнате 4, чтобы звук не висел после исчезновения! */
+	/** Останавливаем ВСЕ длинные звуки Скинволкера (по всем каналам: source = null), чтобы звук обрубался мгновенно при исчезновении! */
 	public static void stopChaseSounds(ServerLevel l) {
 		var chaseId = BuiltInRegistries.SOUND_EVENT.getKey(ModSounds.ROOM4_SW_CHASE);
 		var noticeId = BuiltInRegistries.SOUND_EVENT.getKey(ModSounds.ROOM4_SW_NOTICE);
 		var splitId = BuiltInRegistries.SOUND_EVENT.getKey(ModSounds.ROOM4_SPLIT);
+		var releaseId = BuiltInRegistries.SOUND_EVENT.getKey(ModSounds.ROOM4_SW_RELEASE);
 		for (ServerPlayer p : l.players()) {
-			if (!Room4Power.in(p)) continue;
-			p.connection.send(new ClientboundStopSoundPacket(chaseId, SoundSource.HOSTILE));
-			p.connection.send(new ClientboundStopSoundPacket(noticeId, SoundSource.HOSTILE));
-			p.connection.send(new ClientboundStopSoundPacket(splitId, SoundSource.MASTER));
+			p.connection.send(new ClientboundStopSoundPacket(chaseId, null));
+			p.connection.send(new ClientboundStopSoundPacket(noticeId, null));
+			p.connection.send(new ClientboundStopSoundPacket(splitId, null));
+			p.connection.send(new ClientboundStopSoundPacket(releaseId, null));
 		}
 	}
 
 	private void hitAndVanish(ServerLevel l, ServerPlayer target) {
+		// Сразу глушим длинный рёв погони (40 с) перед коротким ударом-скримером (1.8 с)!
+		stopChaseSounds(l);
 		if (ServerPlayNetworking.canSend(target, HubPayloads.Room4Fx.TYPE)) {
 			ServerPlayNetworking.send(target, new HubPayloads.Room4Fx(2));
 		}
@@ -515,7 +520,6 @@ public class SkinwalkerEntity extends PathfinderMob {
 			getNavigation().stop();
 			return;
 		}
-		stopChaseSounds(l);
 		vanish(l);
 	}
 

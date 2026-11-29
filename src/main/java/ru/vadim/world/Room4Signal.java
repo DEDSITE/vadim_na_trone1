@@ -432,7 +432,7 @@ public final class Room4Signal {
 		setLiftDoors(l, true);
 		l.playSound(null, keypadPos, SoundEvents.IRON_DOOR_OPEN, SoundSource.BLOCKS, 1f, 0.85f);
 		l.playSound(null, Room4.LIFT.x, Room4.LIFT.y + 2.0, Room4.LIFT.z, ModSounds.ROOM4_ALARM, SoundSource.BLOCKS, 1.0f, 1.0f);
-		Room4Final.onLiftUnlocked(l);
+		Room4Final.forceStartPanic(l);
 		for (ServerPlayer o : l.players()) if (Room4Power.in(o)) Room4Power.timed(o, H_EXIT_OPEN, 120);
 	}
 

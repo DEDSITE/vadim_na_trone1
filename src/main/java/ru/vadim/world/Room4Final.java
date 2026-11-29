@@ -172,8 +172,28 @@ public final class Room4Final {
 		return state(server).won;
 	}
 
-	/** Вызывается из Room4Signal.keypadAct в момент ввода правильного кода лифта. */
+	/** Вызывается из /vadim room4 panic: полностью сбрасывает старую победу/смерти/призраков и запускает паник-режим. */
+	public static void forceStartPanic(ServerLevel l) {
+		liftGhosts.clear();
+		deadPlayers.clear();
+		for (ServerPlayer p : playersInRoom4(l)) {
+			if (p.isSpectator() && !p.isCreative()) p.setGameMode(GameType.ADVENTURE);
+		}
+		onLiftUnlocked(l);
+	}
+
+	/** Вызывается из Room4Signal.keypadAct в момент активации лифта. */
 	public static void onLiftUnlocked(ServerLevel l) {
+		// Сбрасываем старый флаг победы / лифта, чтобы повторный запуск всегда работал с чистого листа!
+		FState st = state(l.getServer());
+		if (st.won) {
+			st.won = false;
+			st.setDirty();
+		}
+		liftPhase = 0;
+		liftTick = 0;
+		Room4.restoreAllLamps(l);
+
 		List<ServerPlayer> here = playersInRoom4(l);
 		List<ServerPlayer> living = new ArrayList<>();
 		for (ServerPlayer p : here) {
