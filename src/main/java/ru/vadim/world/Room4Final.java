@@ -730,13 +730,14 @@ public final class Room4Final {
 		int total = 0;
 		for (ServerPlayer p : here) if (!deadPlayers.contains(p.getUUID())) total++;
 		int inLift = liftGhosts.size();
+		int lp = liftPhase > 0 ? liftPhase : (!here.isEmpty() && isEscapePanic(here.get(0).level().getServer()) ? -1 : 0);
 		for (ServerPlayer p : here) {
 			if (!ServerPlayNetworking.canSend(p, HubPayloads.Room4FinalState.TYPE)) continue;
 			float gl = glitch.getOrDefault(p.getUUID(), 0f);
 			boolean gh = liftGhosts.contains(p.getUUID());
 			boolean knife = pendingKnifePopup.remove(p.getUUID());
 			String banner = pendingBanner.remove(p.getUUID());
-			ServerPlayNetworking.send(p, new HubPayloads.Room4FinalState(gl, liftPhase, inLift, total, gh, knife, banner == null ? "" : banner));
+			ServerPlayNetworking.send(p, new HubPayloads.Room4FinalState(gl, lp, inLift, total, gh, knife, banner == null ? "" : banner));
 		}
 	}
 

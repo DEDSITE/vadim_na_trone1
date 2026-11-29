@@ -54,6 +54,11 @@ public final class Room4Client {
 
 	private Room4Client() {}
 
+	/** Активна ли аварийная паника после ввода кода лифта (свет моргает, Разлучник охотится). */
+	public static boolean isPanic() {
+		return ClientZone.room4() && liftPhase < 0;
+	}
+
 	/** Скример: kind 1 — улыбака, kind 2 — Скинволкер (чёрная пустота + белые глаза). */
 	public static void onFx(ru.vadim.net.HubPayloads.Room4Fx p) {
 		screamKind = p.kind();
@@ -124,12 +129,16 @@ public final class Room4Client {
 		if (liftPhase == 2) liftFade = Math.min(1f, liftFade + 0.045f);
 		else liftFade = Math.max(0f, liftFade - 0.08f);
 
-		// фоновые треки: раз в 40–120 с, если ничего не играет
-		if (amb != null && !mc.getSoundManager().isActive(amb)) amb = null;
-		if (amb == null && --ambWait <= 0) {
-			amb = SimpleSoundInstance.forUI(ModSounds.ROOM4_AMB[rnd.nextInt(ModSounds.ROOM4_AMB.length)], 1f, 0.3f);
-			mc.getSoundManager().play(amb);
-			ambWait = 800 + rnd.nextInt(1600);
+		// фоновые треки: раз в 40–120 с, если ничего не играет (во время паники лифта отключаем, играет panic_amb)
+		if (liftPhase < 0) {
+			if (amb != null) { mc.getSoundManager().stop(amb); amb = null; }
+		} else {
+			if (amb != null && !mc.getSoundManager().isActive(amb)) amb = null;
+			if (amb == null && --ambWait <= 0) {
+				amb = SimpleSoundInstance.forUI(ModSounds.ROOM4_AMB[rnd.nextInt(ModSounds.ROOM4_AMB.length)], 1f, 0.3f);
+				mc.getSoundManager().play(amb);
+				ambWait = 800 + rnd.nextInt(1600);
+			}
 		}
 	}
 
@@ -219,7 +228,7 @@ public final class Room4Client {
 			vtext(g, font, msg, dx, dy, ds, shift);
 		}
 		// Индикатор призрака (зашёл в лифт)
-		if (ghost && liftPhase == 0) {
+		if (ghost && liftPhase <= 0) {
 			String gMsg = "ПРИЗРАК · В ЛИФТЕ " + liftIn + "/" + Math.max(1, liftTotal) + " · ГОЛОС 10 БЛ.";
 			float gs = Math.max(1f, 16f * k / 9f);
 			int gw = Math.round(font.width(mono(gMsg)) * gs);

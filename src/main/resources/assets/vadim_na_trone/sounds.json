@@ -566,6 +566,14 @@
       }
     ]
   },
+  "room4_panic_amb": {
+    "sounds": [
+      {
+        "name": "vadim_na_trone:room4/panic_amb",
+        "stream": true
+      }
+    ]
+  },
   "room4_sw_notice": {
     "sounds": [
       {

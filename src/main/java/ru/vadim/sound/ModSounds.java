@@ -85,6 +85,7 @@ public final class ModSounds {
 	public static final SoundEvent ROOM4_HUM1 = register("room4_hum1");
 	public static final SoundEvent ROOM4_HUM2 = register("room4_hum2");
 	public static final SoundEvent ROOM4_ALARM = register("room4_alarm");
+	public static final SoundEvent ROOM4_PANIC_AMB = register("room4_panic_amb");
 	public static final SoundEvent ROOM4_SW_NOTICE = register("room4_sw_notice");
 	public static final SoundEvent ROOM4_SW_CHASE = register("room4_sw_chase");
 	public static final SoundEvent ROOM4_SW_JUMPSCARE = register("room4_sw_jumpscare");
