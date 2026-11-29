@@ -1,6 +1,6 @@
 {
   "model": {
     "type": "minecraft:model",
-    "model": "vadim_na_trone:item/room5_revive_bell"
+    "model": "vadim_na_trone:item/r5/revive_bell"
   }
 }

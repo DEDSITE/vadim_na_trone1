@@ -31,7 +31,13 @@ public final class LampLights {
 		if (b == ru.vadim.block.ZavodBlocks.TUBE) return st.getValue(ru.vadim.block.ZavodBlocks.Tube.LIT) ? 4 : 0;
 		var id = BuiltInRegistries.BLOCK.getKey(b);
 		String path = id.getPath();
-		if (path.contains("chandelier")) return 1;
+		if (path.equals("casino_chandelier")) {
+			// У люстры MineVegas 11 частей: берём только центральный блок part=4, чтобы не забивать все 4 слота одной люстрой!
+			for (var p : st.getProperties())
+				if (p.getName().equals("part")) return st.getValue(p).toString().equals("4") ? 1 : 0;
+			return 0;
+		}
+		if (path.contains("chandelier") || path.equals("green_lamp")) return 1;
 		if (path.equals("tavern_lantern") || path.equals("chain_lantern") || path.equals("lantern")) {
 			return st.hasProperty(BlockStateProperties.HANGING) && st.getValue(BlockStateProperties.HANGING) ? 1 : 0;
 		}

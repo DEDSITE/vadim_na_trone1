@@ -296,8 +296,10 @@ public final class HubCommands {
 				})).then(Commands.literal("money").then(Commands.argument("amount", com.mojang.brigadier.arguments.IntegerArgumentType.integer(-50000, 50000)).executes(c -> {
 					var p = c.getSource().getPlayerOrException();
 					int amt = com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(c, "amount");
-					Room5.addMoney(c.getSource().getServer(), p.getUUID(), amt);
-					c.getSource().sendSuccess(() -> Component.literal("Баланс фишек: $" + Room5.money(c.getSource().getServer(), p.getUUID())), false);
+					int chips = Math.abs(amt) / Room5.CHIP_VALUE;
+					if (amt >= 0) Room5.giveChips(p, Math.max(1, chips));
+					else Room5.takeChips(p, Math.min(Room5.countChips(p), Math.max(1, chips)));
+					c.getSource().sendSuccess(() -> Component.literal("Фишки в инвентаре: " + Room5.countChips(p) + " шт. ($" + Room5.money(p) + ")"), false);
 					return 1;
 				}))).then(Commands.literal("bank").then(Commands.argument("amount", com.mojang.brigadier.arguments.IntegerArgumentType.integer(-50000, 50000)).executes(c -> {
 					int amt = com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(c, "amount");

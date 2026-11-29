@@ -30,7 +30,7 @@ import java.util.Set;
  * комната 3 «Мини-мир» (Room3.build) и заглушка комнаты 4. Сюда попадают после газа на заводе (ZavodFinal) и при перезаходе после него.
  */
 public final class Rooms {
-	public static final int VERSION = 20;   // 20: казино 45×45 — полная переработка декора Macaw's, 3D-модели игр, NPC-крупье, колонки и люстры на цепях
+	public static final int VERSION = 21;   // 21: казино 45×45 — полная интеграция MineVegas Casino 1.1.2 (7 живых 3D-игр, декор, музыка), физические фишки ($100), люкс-зал в стиле Хаба, Сейф и Лифт
 	public static final String TAG = "vadim_rooms";
 
 	private Rooms() {}

@@ -22,7 +22,7 @@ public final class ClientAtmo {
 
 	public static boolean active() { return ClientZone.hub() || ClientZone.zavod() || (ClientZone.rooms() && !ClientZone.room3() && !ClientZone.room4()); }
 	/** 0..1 — насколько темно (для пост-эффекта: виньетка, зерно). */
-	public static float darkness() { return ClientZone.hub() ? 0.55f : ClientZone.zavod() ? 0.5f : ClientZone.room5() ? 0.22f : ClientZone.rooms() ? (ClientZone.studio() ? 0.35f : 0.6f) : 0f; }
+	public static float darkness() { return ClientZone.hub() ? 0.55f : ClientZone.zavod() ? 0.5f : ClientZone.room5() ? 0.36f : ClientZone.rooms() ? (ClientZone.studio() ? 0.35f : 0.6f) : 0f; }
 	public static float chase() { return 0f; }
 	/** 1 — уютная сцена (бар / казино): цвета не приглушаем, виньетка мягче. */
 	public static float cozy() { return (ClientZone.hub() || ClientZone.room5()) ? 1f : 0f; }

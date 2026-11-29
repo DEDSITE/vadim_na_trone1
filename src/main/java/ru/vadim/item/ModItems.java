@@ -42,9 +42,9 @@ public final class ModItems {
 	public static final Item KNIFE = Registry.register(BuiltInRegistries.ITEM, VadimNaTrone.id("room4_knife"),
 			new Item(Ids.item("room4_knife").stacksTo(1)));
 
-	/** Комната 5 «Казино Вадима» (этап 8): фишки казино — ПКМ по Банку (внести), ПКМ по другу (передать $200). */
+	/** Комната 5 «Казино Вадима» (этап 8): физические фишки казино ($100 каждая — ставки в MineVegas, сдача в Банк, передача другу на Q). */
 	public static final Item CHIP = Registry.register(BuiltInRegistries.ITEM, VadimNaTrone.id("room5_chip"),
-			new Item(Ids.item("room5_chip").stacksTo(1)));
+			new Item(Ids.item("room5_chip").stacksTo(64)));
 
 	private ModItems() {}
 

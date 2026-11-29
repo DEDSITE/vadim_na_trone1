@@ -110,6 +110,12 @@ public final class Hub {
 				if (bs.is(ru.vadim.block.Room4Blocks.FUSEBOX) || bs.is(ru.vadim.block.Room4Blocks.PHONE)
 						|| bs.is(ru.vadim.block.Room4Blocks.KEYPAD) || bs.is(ru.vadim.block.Room4Blocks.OUTLET))
 					return InteractionResult.PASS;
+				// Комната 5 «Казино Вадима»: разрешаем играть на всех автоматах/столах MineVegas, садиться на диваны/стулья и кликать колонки/ТВ!
+				var bid = net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(bs.getBlock());
+				String ns = bid.getNamespace(), bp = bid.getPath();
+				if (ns.equals("roulettecasino") || ns.equals("casinosound")
+						|| (ns.equals("casinodeco") && (bp.equals("casino_sofa") || bp.equals("chip_case"))))
+					return InteractionResult.PASS;
 			}
 			if (level.dimension() == Places.ROOMS && !player.isCreative()) return Room3.useBlock(player, level, hand, hit);
 			if (level.dimension() != Places.HUB || player.isCreative()) return InteractionResult.PASS;

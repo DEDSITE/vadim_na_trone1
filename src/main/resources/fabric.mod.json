@@ -28,7 +28,11 @@
 		"mcwlights": "*",
 		"mcwholidays": "*",
 		"mcwwindows": "*",
-		"mcwdoors": "*"
+		"mcwdoors": "*",
+		"roulettecasino": "*"
+	},
+	"custom": {
+		"credits": "MineVegas Casino (byMehd, MIT): https://www.curseforge.com/minecraft/mc-mods/minevegas-casino"
 	},
 	"suggests": {
 		"voicechat": "*"
