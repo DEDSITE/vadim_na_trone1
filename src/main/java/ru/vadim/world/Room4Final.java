@@ -80,6 +80,7 @@ public final class Room4Final {
 
 	private static int liftPhase = 0;   // 0 нет, 1 едет (тряска), 2 затемнение
 	private static int liftTick = 0;
+	private static long panicRestartAt = 0L; // отложенный старт паник-режима (5 с после чекпоинта)
 
 	private Room4Final() {}
 
@@ -161,7 +162,8 @@ public final class Room4Final {
 
 	/** Аварийная паника после ввода кода лифта: свет моргает по всей карте, улыбаки лезут в темноте, Разлучник в агрессии! */
 	public static boolean isEscapePanic(MinecraftServer server) {
-		return Room4Signal.unlocked(server) && liftPhase == 0 && !state(server).won;
+		return Room4Signal.unlocked(server) && liftPhase == 0 && !state(server).won
+				&& (panicRestartAt == 0L || server.getTickCount() >= panicRestartAt);
 	}
 
 	public static boolean liftBusy() {
@@ -174,6 +176,10 @@ public final class Room4Final {
 
 	/** Вызывается из /vadim room4 panic: полностью сбрасывает старую победу/смерти/призраков и запускает паник-режим. */
 	public static void forceStartPanic(ServerLevel l) {
+		FState st = state(l.getServer());
+		st.panicFails = 0;
+		st.setDirty();
+		panicRestartAt = 0L;
 		liftGhosts.clear();
 		deadPlayers.clear();
 		for (ServerPlayer p : playersInRoom4(l)) {
@@ -268,7 +274,10 @@ public final class Room4Final {
 
 	public static void giveKnifeItem(ServerPlayer p) {
 		if (p.getInventory().contains(new ItemStack(ModItems.KNIFE))) return;
-		if (!p.getInventory().add(new ItemStack(ModItems.KNIFE))) p.drop(new ItemStack(ModItems.KNIFE), false);
+		ItemStack knife = new ItemStack(ModItems.KNIFE);
+		knife.set(DataComponents.CUSTOM_NAME, Component.literal("Нож — воспользуйся, когда придёт время")
+				.withStyle(s -> s.withItalic(false).withColor(ChatFormatting.RED)));
+		if (!p.getInventory().add(knife)) p.drop(knife, false);
 	}
 
 	private static ItemStack createReviveHead(ServerPlayer mate) {
@@ -374,6 +383,57 @@ public final class Room4Final {
 
 	// ======================================================================= смерть и полный сброс
 
+	/** Может ли хоть один живой не-призрачный тиммейт сейчас возродить погибшего игрока? */
+	private static boolean canAnyoneRevive(ServerLevel l, ServerPlayer dead) {
+		FState st = state(l.getServer());
+		if (st.revivedIds.contains(dead.getUUID().toString())) return false;
+		for (ServerPlayer o : playersInRoom4(l)) {
+			if (o.getUUID().equals(dead.getUUID()) || deadPlayers.contains(o.getUUID()) || liftGhosts.contains(o.getUUID()) || o.isSpectator()) continue;
+			if (hasReviveHeadFor(o, dead.getUUID())) return true;
+		}
+		return false;
+	}
+
+	/** Чекпоинт после активации лифта: до 3 попыток добежать всем составом; после 3-й смерти — сразу в закрытый лифт в Комнату 5! */
+	private static void panicCheckpointRetry(ServerLevel l) {
+		MinecraftServer server = l.getServer();
+		FState st = state(server);
+		st.panicFails++;
+		st.setDirty();
+		List<ServerPlayer> all = playersInRoom4(l);
+
+		if (st.panicFails >= 3) {
+			st.panicFails = 0;
+			st.setDirty();
+			panicRestartAt = 0L;
+			for (ServerPlayer o : all) pendingBanner.put(o.getUUID(), "3 ПОПЫТКИ ПРОШЛИ · ЛИФТ УЕЗЖАЕТ");
+			startLiftRide(l, all);
+			return;
+		}
+
+		// Откат на чекпоинт: прогресс сохранён (лифт открыт), все спавнятся на стартах, через 5 с снова паник-режим!
+		if (activeSw != null && !activeSw.isRemoved()) activeSw.discard();
+		activeSw = null;
+		nextSwSpawn = Long.MAX_VALUE;
+		SkinwalkerEntity.stopChaseSounds(l);
+		Room4.restoreAllLamps(l);
+		pairTicks.clear();
+		deadPlayers.clear();
+		liftGhosts.clear();
+		panicRestartAt = server.getTickCount() + 100; // 5 секунд передышки перед паникой
+
+		int attempt = st.panicFails + 1;
+		for (ServerPlayer o : all) {
+			if (!o.isCreative()) o.setGameMode(GameType.ADVENTURE);
+			o.setHealth(o.getMaxHealth());
+			int sec = Room4.sectorFor(server, o);
+			Room4.spawnAt(l, o, sec);
+			pendingBanner.put(o.getUUID(), "ЧЕКПОИНТ · ПОПЫТКА " + attempt + "/3 · БЕГИТЕ ЧЕРЕЗ 5 С!");
+			o.connection.send(new ClientboundSoundPacket(BuiltInRegistries.SOUND_EVENT.wrapAsHolder(SoundEvents.NOTE_BLOCK_PLING.value()),
+					SoundSource.MASTER, o.getX(), o.getEyeY(), o.getZ(), 0.7f, 0.8f, l.getRandom().nextLong()));
+		}
+	}
+
 	/** Вызывается из Room4Power ALLOW_DEATH вместо старой заглушки. */
 	public static void onDeath(ServerPlayer p) {
 		ServerLevel l = (ServerLevel) p.level();
@@ -384,6 +444,14 @@ public final class Room4Final {
 		liftGhosts.remove(p.getUUID());
 		p.setGameMode(GameType.SPECTATOR);
 
+		// Чекпоинт после активации лифта: если нельзя никого воскресить (или умерли все) — откат на старты и через 5 с снова паника!
+		if (Room4Signal.unlocked(l.getServer()) && !state(l.getServer()).won) {
+			if (!canAnyoneRevive(l, p)) {
+				panicCheckpointRetry(l);
+				return;
+			}
+		}
+
 		// Проверяем, остался ли хоть кто-то живой в комнате 4
 		List<ServerPlayer> all = playersInRoom4(l);
 		int alive = 0;
@@ -391,7 +459,11 @@ public final class Room4Final {
 			if (!deadPlayers.contains(o.getUUID()) && !o.isCreative()) alive++;
 		}
 		if (alive == 0) {
-			fullWipe(l);
+			if (Room4Signal.unlocked(l.getServer()) && !state(l.getServer()).won) {
+				panicCheckpointRetry(l);
+			} else {
+				fullWipe(l);
+			}
 			return;
 		}
 		String msg = p.getName().getString() + " УМЕР";
@@ -480,6 +552,27 @@ public final class Room4Final {
 			tickLiftRide(l, here, st);
 			sendStates(here, Map.of());
 			return;
+		}
+
+		// 3.5 Отложенный перезапуск паник-режима (5 секунд после чекпоинта на стартах)
+		if (panicRestartAt > 0L) {
+			if (now < panicRestartAt) {
+				if ((panicRestartAt - now) % 20 == 0) {
+					int rem = (int) ((panicRestartAt - now) / 20);
+					for (ServerPlayer p : here) {
+						p.displayClientMessage(Component.literal("ПАНИК-РЕЖИМ ЧЕРЕЗ " + rem + "...").withStyle(ChatFormatting.RED, ChatFormatting.BOLD), true);
+					}
+				}
+				if (now % 2 == 0 || !pendingBanner.isEmpty()) sendStates(here, Map.of());
+				return;
+			}
+			panicRestartAt = 0L;
+			nextSwSpawn = 0L;
+			// Спавним Разлучника в центре лабиринта и запускаем панику заново!
+			List<ServerPlayer> living = new ArrayList<>();
+			for (ServerPlayer p : here) if (p.isAlive() && !p.isSpectator() && !p.isCreative()) living.add(p);
+			spawnRoamingSkinwalker(l, living);
+			onLiftUnlocked(l);
 		}
 
 		// 4. Вход в открытый лифт → режим призрака; когда все в лифте → поехали наверх!
@@ -687,7 +780,12 @@ public final class Room4Final {
 			}
 		}
 		if (eligible > 0 && liftGhosts.size() >= eligible) {
-			startLiftRide(l, here);
+			if (!deadPlayers.isEmpty()) {
+				// Все живые ушли в лифт, а мёртвого уже некому возродить — чекпоинт (должны добежать все!)
+				panicCheckpointRetry(l);
+			} else {
+				startLiftRide(l, here);
+			}
 		}
 	}
 
@@ -731,9 +829,11 @@ public final class Room4Final {
 		}
 		if (liftTick >= LIFT_RIDE_TICKS) {
 			st.won = true;
+			st.panicFails = 0;
 			st.setDirty();
 			liftPhase = 0;
 			liftTick = 0;
+			panicRestartAt = 0L;
 			liftGhosts.clear();
 			deadPlayers.clear();
 
@@ -860,9 +960,11 @@ public final class Room4Final {
 		pendingBanner.clear();
 		liftPhase = 0;
 		liftTick = 0;
+		panicRestartAt = 0L;
 		FState st = state(l.getServer());
 		st.won = false;
 		st.revivedIds.clear();
+		st.panicFails = 0;
 		st.knifeOwner = "";
 		st.knifeShown = false;
 		st.setDirty();
@@ -871,7 +973,7 @@ public final class Room4Final {
 
 	public static String debug(MinecraftServer server) {
 		FState st = state(server);
-		return "финал 7д: победа=" + st.won + ", возрождены=" + st.revivedIds.size()
+		return "финал 7д: победа=" + st.won + ", возрождены=" + st.revivedIds.size() + ", фейлов паники=" + st.panicFails
 				+ ", скинволкер=" + (activeSw != null && !activeSw.isRemoved() ? ("фаза " + activeSw.phase()) : "нет")
 				+ ", призраков в лифте=" + liftGhosts.size() + ", умерших=" + deadPlayers.size();
 	}
@@ -887,13 +989,15 @@ public final class Room4Final {
 				Codec.BOOL.fieldOf("won").forGetter(s -> s.won),
 				Codec.STRING.listOf().optionalFieldOf("revivedIds", List.of()).forGetter(s -> new ArrayList<>(s.revivedIds)),
 				Codec.STRING.fieldOf("knifeOwner").forGetter(s -> s.knifeOwner),
-				Codec.BOOL.fieldOf("knifeShown").forGetter(s -> s.knifeShown)
-		).apply(i, (w, rids, ko, ks) -> {
+				Codec.BOOL.fieldOf("knifeShown").forGetter(s -> s.knifeShown),
+				Codec.INT.optionalFieldOf("panicFails", 0).forGetter(s -> s.panicFails)
+		).apply(i, (w, rids, ko, ks, pf) -> {
 			FState s = new FState();
 			s.won = w;
 			s.revivedIds.addAll(rids);
 			s.knifeOwner = ko;
 			s.knifeShown = ks;
+			s.panicFails = pf;
 			return s;
 		}));
 		static final SavedDataType<FState> TYPE = new SavedDataType<>("vadim_room4_final", FState::new, CODEC, null);
@@ -901,5 +1005,6 @@ public final class Room4Final {
 		final Set<String> revivedIds = new HashSet<>();
 		String knifeOwner = "";
 		boolean knifeShown = false;
+		int panicFails = 0;
 	}
 }

@@ -546,8 +546,8 @@ public final class Room4Power {
 				if (sm.cd > 0) sm.cd--;
 				Vec3 to = eye.subtract(sm.pos);
 				double dist = to.length();
-				// ~4.8 бл/с: шагом не уйти, бегом к свету можно вырваться!
-				if (dist > 1.15) sm.pos = sm.pos.add(to.normalize().scale(Math.min(0.24, dist - 1.15)));
+				// ~3.9 бл/с: чуть медленнее обычного шага, но в темноте всё равно давят и режут пути
+				if (dist > 1.15) sm.pos = sm.pos.add(to.normalize().scale(Math.min(0.195, dist - 1.15)));
 				if (dist > 26) {
 					live.remove(sm.d);
 					sm.d.discard();
