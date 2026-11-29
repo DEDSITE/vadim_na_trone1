@@ -312,4 +312,38 @@ public final class HubPayloads {
 				Room5CrashAct::new);
 		@Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
 	}
+
+	/**
+	 * Комната 6 «Клуб ТРОН» + Финал, сервер → клиент:
+	 * phase: 0 IDLE, 1 INTRO, 2 BATTLE, 3 BETRAYAL (дверь «Выйдет только один»), 4 PRESS (сжимаются стены),
+	 *        5 MORAL («Нельзя предавать друзей»), 6 CREDITS (атмосферные титры).
+	 */
+	public record Room6State(int phase, int phaseTick, int aliveCount, boolean hasKnife,
+			int betrayedTicks, float pressProgress, String traitorName, String statsSummary, String banner) implements CustomPacketPayload {
+		public static final Type<Room6State> TYPE = new Type<>(VadimNaTrone.id("room6_state"));
+		public static final StreamCodec<RegistryFriendlyByteBuf, Room6State> CODEC = StreamCodec.of(
+				(buf, v) -> {
+					buf.writeVarInt(v.phase);
+					buf.writeVarInt(v.phaseTick);
+					buf.writeVarInt(v.aliveCount);
+					buf.writeBoolean(v.hasKnife);
+					buf.writeVarInt(v.betrayedTicks);
+					buf.writeFloat(v.pressProgress);
+					buf.writeUtf(v.traitorName, 48);
+					buf.writeUtf(v.statsSummary, 512);
+					buf.writeUtf(v.banner, 96);
+				},
+				buf -> new Room6State(buf.readVarInt(), buf.readVarInt(), buf.readVarInt(), buf.readBoolean(),
+						buf.readVarInt(), buf.readFloat(), buf.readUtf(48), buf.readUtf(512), buf.readUtf(96))
+		);
+		@Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+	}
+
+	/** Комната 6, клиент → сервер: действие из титров (1 = вернуться в бар «Трон»). */
+	public record Room6Act(int action) implements CustomPacketPayload {
+		public static final Type<Room6Act> TYPE = new Type<>(VadimNaTrone.id("room6_act"));
+		public static final StreamCodec<RegistryFriendlyByteBuf, Room6Act> CODEC = StreamCodec.composite(
+				ByteBufCodecs.VAR_INT, Room6Act::action, Room6Act::new);
+		@Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+	}
 }

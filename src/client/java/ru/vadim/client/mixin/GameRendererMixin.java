@@ -38,6 +38,7 @@ public abstract class GameRendererMixin {
 		ru.vadim.client.zavod.ZavodFinalClient.applyPose(pose, partial);
 		ru.vadim.client.room.Room1Client.applyPose(pose, partial);
 		ru.vadim.client.room.Room4Client.applyPose(pose, partial);
+		ru.vadim.client.room.Room6Client.applyPose(pose, partial);
 	}
 
 	/** Рука в первом лице рисуется в другой системе координат — гасим для неё фонари. */

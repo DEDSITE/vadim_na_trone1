@@ -1,0 +1,77 @@
+{
+  "textures": {
+    "s": "vadim_na_trone:item/r6/neon_club",
+    "m": "vadim_na_trone:item/r6/mic_metal",
+    "particle": "vadim_na_trone:item/r6/neon_club"
+  },
+  "elements": [
+    {
+      "from": [
+        -16,
+        0,
+        7
+      ],
+      "to": [
+        32,
+        12,
+        9
+      ],
+      "faces": {
+        "north": {
+          "uv": [
+            0,
+            0,
+            16,
+            16
+          ],
+          "texture": "#s"
+        },
+        "south": {
+          "uv": [
+            0,
+            0,
+            16,
+            16
+          ],
+          "texture": "#s"
+        },
+        "east": {
+          "uv": [
+            0,
+            0,
+            4,
+            16
+          ],
+          "texture": "#m"
+        },
+        "west": {
+          "uv": [
+            0,
+            0,
+            4,
+            16
+          ],
+          "texture": "#m"
+        },
+        "up": {
+          "uv": [
+            0,
+            0,
+            16,
+            4
+          ],
+          "texture": "#m"
+        },
+        "down": {
+          "uv": [
+            0,
+            0,
+            16,
+            4
+          ],
+          "texture": "#m"
+        }
+      }
+    }
+  ]
+}

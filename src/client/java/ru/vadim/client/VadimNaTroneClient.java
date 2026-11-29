@@ -63,6 +63,8 @@ public class VadimNaTroneClient implements ClientModInitializer {
 				ru.vadim.client.render.SkinwalkerSpiderModel::createEyesLayer);
 		EntityRendererRegistry.register(ModEntities.SKINWALKER, ru.vadim.client.render.SkinwalkerRenderer::new);
 		EntityRendererRegistry.register(ModEntities.CROUPIER, ru.vadim.client.render.CroupierRenderer::new);
+		EntityRendererRegistry.register(ModEntities.VADIM_BOSS, ru.vadim.client.render.VadimBossRenderer::new);
+		EntityRendererRegistry.register(ModEntities.CROWD_MEMBER, ru.vadim.client.render.CrowdMemberRenderer::new);
 		BlockEntityRenderers.register(ModBlocks.NOTES_BE, NotesBoardRenderer::new);
 		BlockEntityRenderers.register(ModBlocks.TV_BE, TvRenderer::new);
 		BlockEntityRenderers.register(ru.vadim.block.ZavodBlocks.CRT_FEED_BE, ru.vadim.client.render.CrtFeedRenderer::new);
@@ -140,6 +142,10 @@ public class VadimNaTroneClient implements ClientModInitializer {
 		ClientPlayNetworking.registerGlobalReceiver(HubPayloads.Room5CrashState.TYPE, (p, ctx) -> ru.vadim.client.room.Room5CrashScreen.onPacket(p));
 		ClientTickEvents.END_CLIENT_TICK.register(ru.vadim.client.room.Room5Client::tick);
 		HudRenderCallback.EVENT.register(ru.vadim.client.room.Room5Client::render);
+		// комната 6 «Клуб ТРОН» + финал (этап 9)
+		ClientPlayNetworking.registerGlobalReceiver(HubPayloads.Room6State.TYPE, (p, ctx) -> ru.vadim.client.room.Room6Client.onState(p));
+		ClientTickEvents.END_CLIENT_TICK.register(ru.vadim.client.room.Room6Client::tick);
+		HudRenderCallback.EVENT.register(ru.vadim.client.room.Room6Client::render);
 
 		ClientPlayNetworking.registerGlobalReceiver(HubPayloads.Countdown.TYPE, (p, ctx) -> Countdown.show(p.n()));
 		HudRenderCallback.EVENT.register(Countdown::render);

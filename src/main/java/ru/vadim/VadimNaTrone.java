@@ -55,6 +55,8 @@ public class VadimNaTrone implements ModInitializer {
 		PayloadTypeRegistry.playC2S().register(HubPayloads.Room5BlackjackAct.TYPE, HubPayloads.Room5BlackjackAct.CODEC);
 		PayloadTypeRegistry.playS2C().register(HubPayloads.Room5CrashState.TYPE, HubPayloads.Room5CrashState.CODEC);
 		PayloadTypeRegistry.playC2S().register(HubPayloads.Room5CrashAct.TYPE, HubPayloads.Room5CrashAct.CODEC);
+		PayloadTypeRegistry.playS2C().register(HubPayloads.Room6State.TYPE, HubPayloads.Room6State.CODEC);
+		PayloadTypeRegistry.playC2S().register(HubPayloads.Room6Act.TYPE, HubPayloads.Room6Act.CODEC);
 		ModSounds.init();
 		ModParticles.init();
 		ModItems.init();
@@ -80,6 +82,7 @@ public class VadimNaTrone implements ModInitializer {
 		ru.vadim.world.Room5.register();
 		ru.vadim.world.Room5Mine.register();
 		ru.vadim.world.Room5Crash.register();
+		ru.vadim.world.Room6.register();
 		HubCommands.register();
 		LOG.info("Вадим сел на трон. Хочешь сыграть в игру?");
 	}

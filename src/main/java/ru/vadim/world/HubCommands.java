@@ -345,6 +345,49 @@ public final class HubCommands {
 					c.getSource().sendSuccess(() -> Component.literal(Room5.debug(c.getSource().getServer())), false);
 					return 1;
 				})))
+				.then(Commands.literal("room6").executes(c -> {
+					var p = c.getSource().getPlayerOrException();
+					var l = Places.rooms(c.getSource().getServer());
+					Room6.enter(l, p);
+					return 1;
+				}).then(Commands.literal("rebuild").executes(c -> {
+					var l = Places.rooms(c.getSource().getServer());
+					Room6Arena.build(l);
+					Room6.setup(l);
+					c.getSource().sendSuccess(() -> Component.literal("Комната 6 «Клуб ТРОН» и Комната-Пресс перестроены заново"), true);
+					return 1;
+				})).then(Commands.literal("battle").executes(c -> {
+					Room6.startBattlePreview(Places.rooms(c.getSource().getServer()));
+					return 1;
+				})).then(Commands.literal("win").executes(c -> {
+					Room6.triggerVictoryAndBetrayal(Places.rooms(c.getSource().getServer()));
+					c.getSource().sendSuccess(() -> Component.literal("Вадим повержен → активирована дверь «ВЫЙДЕТ ТОЛЬКО ОДИН» и скрытый нож!"), true);
+					return 1;
+				})).then(Commands.literal("knife").executes(c -> {
+					var p = c.getSource().getPlayerOrException();
+					Room6.debugKnife(Places.rooms(c.getSource().getServer()), p);
+					c.getSource().sendSuccess(() -> Component.literal("Скрытый нож выдан и активирован! 1 клик ЛКМ по другу → «ВАС ПРЕДАЛИ»."), true);
+					return 1;
+				})).then(Commands.literal("press").executes(c -> {
+					var p = c.getSource().getPlayerOrException();
+					Room6.debugPress(Places.rooms(c.getSource().getServer()), p);
+					return 1;
+				})).then(Commands.literal("betrayed").executes(c -> {
+					var p = c.getSource().getPlayerOrException();
+					Room6.debugBetrayed(Places.rooms(c.getSource().getServer()), p);
+					return 1;
+				})).then(Commands.literal("credits").executes(c -> {
+					var p = c.getSource().getPlayerOrException();
+					Room6.debugCredits(Places.rooms(c.getSource().getServer()), p);
+					return 1;
+				})).then(Commands.literal("reset").executes(c -> {
+					Room6.resetAll(Places.rooms(c.getSource().getServer()));
+					c.getSource().sendSuccess(() -> Component.literal("Комната 6 «Клуб ТРОН» полностью сброшена"), true);
+					return 1;
+				})).then(Commands.literal("info").executes(c -> {
+					c.getSource().sendSuccess(() -> Component.literal(Room6.debug(c.getSource().getServer())), false);
+					return 1;
+				})))
 				.then(Commands.literal("menushot").executes(c -> {
 					var p = c.getSource().getPlayerOrException();
 					p.teleportTo(Places.hub(c.getSource().getServer()), 0.5, 64, -5.2, java.util.Set.of(), 0f, 4f, true);

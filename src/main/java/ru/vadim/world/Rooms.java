@@ -30,7 +30,7 @@ import java.util.Set;
  * комната 3 «Мини-мир» (Room3.build) и заглушка комнаты 4. Сюда попадают после газа на заводе (ZavodFinal) и при перезаходе после него.
  */
 public final class Rooms {
-	public static final int VERSION = 23;   // 23: казино — фикс 2 вишенок в слотах (SlotMachineGameMixin), починена Каторга (5 говна = 1 фишка $50 + железная кирка), убран реген от голода (сытость 17), 3 дня квот ($5k→$10k→$20k), 3D Краш-Ракета «Вадим-Икс», исправлены стороны открытия лифта и Сейфа
+	public static final int VERSION = 24;   // 24: комната 6 «Клуб ТРОН» (андеграунд-арена + 3D-босс Вадим + толпа + дверь «Выйдет только один» + Комната-Пресс + титры)
 	public static final String TAG = "vadim_rooms";
 
 	private Rooms() {}
@@ -134,9 +134,11 @@ public final class Rooms {
 		Room3.build(l);
 		// комната 4 «Бэкрумс» — лабиринт Level 0
 		Room4.build(l);
-		// комната 5 «Казино Вадима» (45×45), Каторга (добыча говна) и заглушка комнаты 6
+		// комната 5 «Казино Вадима» (45×45) и Каторга (добыча говна)
 		Room5.build(l);
 		Room5Mine.build(l);
+		// комната 6 «Клуб ТРОН» (37×37 андеграунд-арена) и Комната-Пресс (7×7)
+		Room6Arena.build(l);
 		// лампы дневного света на потолке: одна моргает, одна почти мёртвая, одна в кладовке (Room1.lampsTick)
 		for (BlockPos t : Room1.TUBES) l.setBlock(t, ru.vadim.block.ZavodBlocks.TUBE.defaultBlockState()
 				.setValue(ru.vadim.block.ZavodBlocks.Deco.FACING, Direction.EAST).setValue(ru.vadim.block.ZavodBlocks.Tube.LIT, true), Block.UPDATE_CLIENTS);
@@ -175,6 +177,10 @@ public final class Rooms {
 		if (!p.isCreative()) p.setGameMode(GameType.ADVENTURE);
 		if (p.isPassenger()) p.stopRiding();
 		var server = p.level().getServer();
+		if (Room6.entered(server)) {
+			Room6.enter(l, p);
+			return;
+		}
 		if (Room4Final.won(server)) {
 			Room5.enter(l, p);
 			return;

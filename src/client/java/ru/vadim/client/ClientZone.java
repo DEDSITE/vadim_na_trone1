@@ -46,6 +46,12 @@ public final class ClientZone {
 		return rooms() && mc.player != null && ru.vadim.world.Room5Mine.in(mc.player.getX(), mc.player.getZ());
 	}
 
+	/** Комната 6 «Клуб ТРОН» (андеграунд-арена + Комната-Пресс, x 598..647). */
+	public static boolean room6() {
+		var mc = net.minecraft.client.Minecraft.getInstance();
+		return rooms() && mc.player != null && ru.vadim.world.Room6.inRoom6(mc.player.getX(), mc.player.getZ());
+	}
+
 	/** Студия (комната 2): в измерении комнат и внутри зала студии. */
 	public static boolean studio() {
 		var mc = net.minecraft.client.Minecraft.getInstance();

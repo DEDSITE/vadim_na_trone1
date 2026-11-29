@@ -48,6 +48,17 @@ public final class ModEntities {
 					.sized(0.6f, 1.8f).clientTrackingRange(16).noSummon().fireImmune()
 					.build(ResourceKey.create(Registries.ENTITY_TYPE, VadimNaTrone.id("croupier"))));
 
+	/** Комната 6 «Клуб ТРОН»: живой 3D-босс Вадим и толпа зрителей андеграунд-баттла. */
+	public static final EntityType<VadimBossEntity> VADIM_BOSS = Registry.register(BuiltInRegistries.ENTITY_TYPE, VadimNaTrone.id("vadim_boss"),
+			EntityType.Builder.<VadimBossEntity>of(VadimBossEntity::new, MobCategory.MISC)
+					.sized(0.7f, 2.0f).clientTrackingRange(24).noSummon().fireImmune()
+					.build(ResourceKey.create(Registries.ENTITY_TYPE, VadimNaTrone.id("vadim_boss"))));
+
+	public static final EntityType<CrowdMemberEntity> CROWD_MEMBER = Registry.register(BuiltInRegistries.ENTITY_TYPE, VadimNaTrone.id("crowd_member"),
+			EntityType.Builder.<CrowdMemberEntity>of(CrowdMemberEntity::new, MobCategory.MISC)
+					.sized(0.6f, 1.8f).clientTrackingRange(24).noSummon().fireImmune()
+					.build(ResourceKey.create(Registries.ENTITY_TYPE, VadimNaTrone.id("crowd_member"))));
+
 	private ModEntities() {}
 
 	public static void init() {
@@ -56,5 +67,7 @@ public final class ModEntities {
 		FabricDefaultAttributeRegistry.register(ROCKET_SKELETON, net.minecraft.world.entity.monster.skeleton.AbstractSkeleton.createAttributes());
 		FabricDefaultAttributeRegistry.register(SKINWALKER, SkinwalkerEntity.attributes());
 		FabricDefaultAttributeRegistry.register(CROUPIER, CroupierEntity.attributes());
+		FabricDefaultAttributeRegistry.register(VADIM_BOSS, VadimBossEntity.attributes());
+		FabricDefaultAttributeRegistry.register(CROWD_MEMBER, CrowdMemberEntity.attributes());
 	}
 }

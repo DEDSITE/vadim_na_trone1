@@ -1404,6 +1404,11 @@ public final class Room5 {
 		}
 
 		for (ServerPlayer p : here) {
+			if (st.won && !p.isSpectator() && p.getZ() >= Z1 + 1.4 && Math.abs(p.getX() - (CX + 0.5)) <= 2.6) {
+				// Прошли через открытый Сейф → попадаем в Комнату 6 «Клуб ТРОН»!
+				Room6.enter(l, p);
+				continue;
+			}
 			if (!p.isSpectator() && !p.isCreative() && now % 10 == 0) {
 				// Держим голод строго на 17 (без насыщения): бегать можно, но авторегена здоровья от голода НЕТ!
 				p.getFoodData().setFoodLevel(17);

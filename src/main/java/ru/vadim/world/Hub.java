@@ -70,7 +70,8 @@ public final class Hub {
 				|| src.is(net.minecraft.tags.DamageTypeTags.BYPASSES_INVULNERABILITY)
 				|| (e.level().dimension() == Places.ROOMS && Room3.damageAllowed(e, src))
 				|| Room4Power.in(e)   // бэкрумс: улыбаки и разлучник бьют
-				|| Room5.in(e));      // казино: кредит кровью, череп Вадима, колесо-шок
+				|| Room5.in(e)        // казино: кредит кровью, череп Вадима, колесо-шок
+				|| Room6.in(e));      // клуб «ТРОН»: нож в 1 клик и Комната-Пресс
 		// старые таблички из сохранения подгружаются уже после старта сервера — убираем дубли при загрузке
 		net.fabricmc.fabric.api.event.lifecycle.v1.ServerEntityEvents.ENTITY_LOAD.register((e, level) -> {
 			if (level.dimension() == Places.ZAVOD) {
@@ -110,11 +111,12 @@ public final class Hub {
 				if (bs.is(ru.vadim.block.Room4Blocks.FUSEBOX) || bs.is(ru.vadim.block.Room4Blocks.PHONE)
 						|| bs.is(ru.vadim.block.Room4Blocks.KEYPAD) || bs.is(ru.vadim.block.Room4Blocks.OUTLET))
 					return InteractionResult.PASS;
-				// Комната 5 «Казино Вадима»: разрешаем играть на всех автоматах/столах MineVegas, садиться на диваны/стулья и кликать колонки/ТВ!
+				// Комната 5 «Казино Вадима» и Комната 6 «Клуб ТРОН»: разрешаем автоматы/столы MineVegas (в К5) и сидение на диванах!
 				var bid = net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(bs.getBlock());
 				String ns = bid.getNamespace(), bp = bid.getPath();
-				if (ns.equals("roulettecasino") || ns.equals("casinosound")
-						|| (ns.equals("casinodeco") && (bp.equals("casino_sofa") || bp.equals("chip_case"))))
+				if (ns.equals("roulettecasino") || (ns.equals("casinosound") && !Room6.in(player))
+						|| (ns.equals("casinodeco") && (bp.equals("casino_sofa") || bp.equals("chip_case")))
+						|| (Room6.in(player) && ns.equals("mcwfurnitures") && (bp.contains("couch") || bp.contains("stool"))))
 					return InteractionResult.PASS;
 			}
 			if (level.dimension() == Places.ROOMS && !player.isCreative()) return Room3.useBlock(player, level, hand, hit);
@@ -152,7 +154,7 @@ public final class Hub {
 		ServerLevel zavod = Places.zavod(server);
 		if (zavod != null) Zavod.ensure(zavod, false);
 		ServerLevel rooms = Places.rooms(server);
-		if (rooms != null) { Rooms.ensure(rooms); Room1.setup(rooms); Room2.setup(rooms); Room3.setup(rooms); Room5.setup(rooms); Room5Mine.setup(rooms); }
+		if (rooms != null) { Rooms.ensure(rooms); Room1.setup(rooms); Room2.setup(rooms); Room3.setup(rooms); Room5.setup(rooms); Room5Mine.setup(rooms); Room6.setup(rooms); }
 	}
 
 	public static void rebuildZavod(MinecraftServer server) {
