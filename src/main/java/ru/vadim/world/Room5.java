@@ -83,6 +83,8 @@ public final class Room5 {
 	public static final int CX = 422, CZ = 0;
 	public static final int FLOOR = 63, CEIL = 73, DOME = 76;
 	public static final Vec3 SPAWN = new Vec3(CX + 0.5, FLOOR + 1, Z0 + 3.5);
+	public static final Vec3 LIFT_CABIN = new Vec3(CX + 0.5, FLOOR + 1, Z0 - 1.5);
+	public static final Vec3 POOP_RETURN_POS = new Vec3(CX + 3.0, FLOOR + 2, CZ + 3.5);
 	public static final Vec3 ROOM6_SPAWN = new Vec3(CX + 0.5, FLOOR + 1, 34.5);
 
 	public static final int CHIP_VALUE = 100;
@@ -91,16 +93,21 @@ public final class Room5 {
 	public static final int GOAL = 10_000;
 	public static final int TAX_PERIOD = 1800; // 90 секунд
 	public static final int TAX_AMOUNT = 300;
+	public static final int EV_LIFT_ARRIVAL = -1;
 	public static final int EV_NONE = 0, EV_GOLD_SLOTS = 1, EV_HOT_DUCKS = 2, EV_BLACKOUT = 3, EV_GOLD_CHIP = 4;
 
 	static final String TAG = "vadim_r5";
 	private static final String BANK_BTN = "vadim_r5_bank", BLOOD_BTN = "vadim_r5_blood",
-			REVIVE_BTN = "vadim_r5_revive", BAR_BTN = "vadim_r5_bar", GOLD_CHIP_TAG = "vadim_r5_gchip";
+			REVIVE_BTN = "vadim_r5_revive", BAR_BTN = "vadim_r5_bar", GOLD_CHIP_TAG = "vadim_r5_gchip",
+			MINE_BTN = "vadim_r5_mine", POOP_BTN = "vadim_r5_poop";
 
 	static final List<Entity> live = new ArrayList<>();
 	private static Display.TextDisplay bankBoard;
 	private static Display.TextDisplay statusBoard;
 	private static Display.ItemDisplay vaultDoorEnt;
+	private static Display.ItemDisplay elevatorLeftEnt;
+	private static Display.ItemDisplay elevatorRightEnt;
+	private static int elevatorTimer = 0; // 1..66: приезд из Комнаты 4 и плавное открытие золотых дверей
 	private static Entity[] goldChipEnt;
 	private static int activeEvent = EV_NONE;
 	private static int eventTicks = 0;
@@ -113,7 +120,7 @@ public final class Room5 {
 	private Room5() {}
 
 	public static boolean inRoom5(double x, double z) {
-		return x >= X0 - 1.0 && x <= X1 + 1.0 && z >= Z0 - 1.0 && z <= Z1 + 2.5;
+		return x >= X0 - 1.0 && x <= X1 + 1.0 && z >= Z0 - 5.0 && z <= Z1 + 2.5;
 	}
 
 	public static boolean in(Entity e) {
@@ -387,11 +394,11 @@ public final class Room5 {
 			set(l, CX + dx, FLOOR + 1, CZ - 6, stairS);
 			set(l, CX + dx, FLOOR + 1, CZ + 6, stairN);
 		}
-		// Золотые стойки с красным бархатным канатом по периметру подиума!
+		// Золотые стойки с красным бархатным канатом по периметру подиума (юго-запад и юго-восток оставляем открытыми для стоек Каторги и Приёмки говна!)
 		int[][] ropes = {
 				{-4, -4}, {-3, -4}, {3, -4}, {4, -4},
 				{-4, 4}, {-3, 4}, {3, 4}, {4, 4},
-				{-4, -3}, {-4, 3}, {4, -3}, {4, 3}
+				{-4, -3}, {4, -3}
 		};
 		for (int[] rp : ropes) setShaped(l, reshape, CX + rp[0], FLOOR + 2, CZ + rp[1], velvetRope);
 		// VIP-стойка кассы из чёрного мрамора и ореха MineVegas + кассовый аппарат, кейс с фишками, табличка и зелёные лампы!
@@ -415,6 +422,19 @@ public final class Room5 {
 		// Столики для 3D-Чаши «Кредит кровью» (запад) и 3D-Звонка «Выкуп друга» (восток)
 		setShaped(l, reshape, CX - 4, FLOOR + 2, CZ, bs(l, "casinodeco:wood_table", "mcwfurnitures:dark_oak_end_table"));
 		setShaped(l, reshape, CX + 4, FLOOR + 2, CZ, bs(l, "casinodeco:wood_table", "mcwfurnitures:dark_oak_end_table"));
+		// Юго-запад ресепшена: стойка «КАТОРЖНЫЕ РАБОТЫ» (телепорт на добычу говна)
+		set(l, CX - 4, FLOOR + 2, CZ + 2, Blocks.BARREL.defaultBlockState());
+		set(l, CX - 5, FLOOR + 2, CZ + 2, Blocks.IRON_BARS.defaultBlockState());
+		set(l, CX - 5, FLOOR + 3, CZ + 2, Blocks.IRON_BARS.defaultBlockState());
+		set(l, CX - 5, FLOOR + 4, CZ + 2, Blocks.LANTERN.defaultBlockState());
+		// Юго-восток ресепшена: отдельная структура «ПРИЁМКА ГОВНА» (бункер + котёл + золотая окантовка + фонарь)
+		set(l, CX + 4, FLOOR + 2, CZ + 2, Blocks.HOPPER.defaultBlockState());
+		set(l, CX + 5, FLOOR + 2, CZ + 2, Blocks.GOLD_BLOCK.defaultBlockState());
+		set(l, CX + 4, FLOOR + 2, CZ + 3, Blocks.CAULDRON.defaultBlockState());
+		set(l, CX + 5, FLOOR + 2, CZ + 3, Blocks.DARK_OAK_PLANKS.defaultBlockState());
+		set(l, CX + 5, FLOOR + 3, CZ + 2, Blocks.IRON_BARS.defaultBlockState());
+		set(l, CX + 5, FLOOR + 4, CZ + 2, Blocks.LANTERN.defaultBlockState());
+		set(l, CX + 5, FLOOR + 3, CZ + 3, Blocks.GREEN_CARPET.defaultBlockState());
 
 		// 5. БАР «У ВАДИМА» НА СЕВЕРО-ЗАПАДЕ (ДНК Хаба «Бар Трон» + барная серия MineVegas!) + СЦЕНА РОЯЛЯ
 		BlockState walnutBar = bs(l, "casinodeco:walnut_bar", "mcwfurnitures:dark_oak_counter[facing=south]");
@@ -537,8 +557,27 @@ public final class Room5 {
 		placeSpeaker(l, X0 + 1, FLOOR + 7, CZ, "east");
 		placeSpeaker(l, X1 - 1, FLOOR + 7, CZ, "west");
 
-		// 13. СЕВЕР: ПОРТАЛ ЛИФТА «ЭТАЖ 5» + БАРХАТНЫЕ КАНАТЫ ВДОЛЬ КРАСНОЙ ДОРОЖКИ
-		for (int dx = -3; dx <= 3; dx++) for (int y = FLOOR + 1; y <= FLOOR + 5; y++) set(l, CX + dx, y, Z0, obsidianMarble);
+		// 13. СЕВЕР: КАБИНА ЗОЛОТОГО ЛИФТА «ЭТАЖ 5» + ПОРТАЛ + БАРХАТНЫЕ КАНАТЫ ВДОЛЬ КРАСНОЙ ДОРОЖКИ
+		for (int dx = -3; dx <= 3; dx++) {
+			for (int y = FLOOR + 1; y <= FLOOR + 5; y++) {
+				boolean doorHole = Math.abs(dx) <= 1 && y <= FLOOR + 3;
+				set(l, CX + dx, y, Z0, doorHole ? air : obsidianMarble);
+			}
+		}
+		// Уютная мраморно-золотая кабина лифта прямо за северными золотыми дверями (z = Z0-4..Z0-1)
+		for (int dx = -2; dx <= 2; dx++) {
+			for (int z = Z0 - 4; z <= Z0 - 1; z++) {
+				boolean shell = Math.abs(dx) == 2 || z == Z0 - 4;
+				set(l, CX + dx, FLOOR - 1, z, black);
+				set(l, CX + dx, FLOOR, z, shell ? obsidianMarble : (dx == 0 ? rubyVelvet : blackMarble));
+				for (int y = FLOOR + 1; y <= FLOOR + 3; y++) {
+					if (shell) set(l, CX + dx, y, z, y == FLOOR + 1 ? dadoRail : gildedPanel);
+					else set(l, CX + dx, y, z, air);
+				}
+				set(l, CX + dx, FLOOR + 4, z, (dx == 0 && z == Z0 - 2) ? frog : darkOak);
+				set(l, CX + dx, FLOOR + 5, z, black);
+			}
+		}
 		for (int dz = -19; dz <= -13; dz += 2) {
 			setShaped(l, reshape, CX - 3, FLOOR + 1, CZ + dz, velvetRope);
 			setShaped(l, reshape, CX + 3, FLOOR + 1, CZ + dz, velvetRope);
@@ -612,12 +651,69 @@ public final class Room5 {
 
 	private static void updateVaultDoorEntity(ServerLevel l, boolean open) {
 		if (vaultDoorEnt == null || vaultDoorEnt.isRemoved()) return;
+		vaultDoorEnt.setPosRotInterpolationDuration(8);
+		vaultDoorEnt.setTransformationInterpolationDelay(0);
+		vaultDoorEnt.setTransformationInterpolationDuration(8);
 		if (open) {
-			vaultDoorEnt.setPos(CX + 3.4, FLOOR + 2.8, Z1 - 2.4);
-			vaultDoorEnt.setTransformation(new Transformation(null, new Quaternionf().rotateY((float) Math.toRadians(105f)), new Vector3f(2.4f), null));
+			// Распахиваем сплошную бронедверь Сейфа на правой (восточной) петле внутрь зала (-105°), проход 100% чист!
+			vaultDoorEnt.setPos(CX + 2.40, FLOOR + 2.8, Z1 - 2.65);
+			vaultDoorEnt.setTransformation(new Transformation(null, new Quaternionf().rotateY((float) Math.toRadians(-105f)), new Vector3f(2.4f), null));
 		} else {
-			vaultDoorEnt.setPos(CX + 0.5, FLOOR + 2.8, Z1 - 0.85);
-			vaultDoorEnt.setTransformation(new Transformation(null, new Quaternionf().rotateY((float) Math.toRadians(180f)), new Vector3f(2.4f), null));
+			vaultDoorEnt.setPos(CX + 0.5, FLOOR + 2.8, Z1 - 0.35);
+			vaultDoorEnt.setTransformation(new Transformation(null, new Quaternionf(), new Vector3f(2.4f), null));
+		}
+	}
+
+	private static void setElevatorBarriers(ServerLevel l, boolean blocked) {
+		BlockState st = blocked ? Blocks.BARRIER.defaultBlockState() : Blocks.AIR.defaultBlockState();
+		for (int dx = -1; dx <= 1; dx++) {
+			for (int y = FLOOR + 1; y <= FLOOR + 3; y++) {
+				l.setBlock(new BlockPos(CX + dx, y, Z0), st, Block.UPDATE_ALL);
+			}
+		}
+	}
+
+	/** Плавно сдвигает две золотые створки лифта (0.0 = закрыты, 1.0 = полностью разъехались в стороны). */
+	private static void applyElevatorDoors(ServerLevel l, float openAmt) {
+		double slide = Math.max(0.0, Math.min(1.0, openAmt)) * 1.55;
+		if (elevatorLeftEnt != null && !elevatorLeftEnt.isRemoved()) {
+			elevatorLeftEnt.setPosRotInterpolationDuration(2);
+			elevatorLeftEnt.setPos(CX + 0.5 - slide, FLOOR + 2.1, Z0 + 0.88);
+		}
+		if (elevatorRightEnt != null && !elevatorRightEnt.isRemoved()) {
+			elevatorRightEnt.setPosRotInterpolationDuration(2);
+			elevatorRightEnt.setPos(CX + 0.5 + slide, FLOOR + 2.1, Z0 + 0.88);
+		}
+	}
+
+	/** Кинематографичный приезд из Комнаты 4: игроки появляются в кабине лифта в темноте → свет загорается → ДИНЬ! → разъезжаются золотые двери! */
+	public static void startElevatorArrival(ServerLevel l, List<ServerPlayer> players) {
+		if (bankBoard == null || bankBoard.isRemoved()) setup(l);
+		elevatorTimer = 1;
+		setElevatorBarriers(l, true);
+		applyElevatorDoors(l, 0.0f);
+		CState st = state(l.getServer());
+		double[][] offs = {{0.0, 0.0}, {-0.65, -0.55}, {0.65, -0.55}, {0.0, -0.95}};
+		int idx = 0;
+		for (ServerPlayer p : players) {
+			if (p.isPassenger()) p.stopRiding();
+			Room4Final.deduplicateKnife(p);
+			Room5Mine.stripMinePick(p);
+			if (!p.isCreative()) p.setGameMode(GameType.ADVENTURE);
+			double[] o = offs[idx++ % offs.length];
+			p.teleportTo(l, LIFT_CABIN.x + o[0], LIFT_CABIN.y, LIFT_CABIN.z + o[1], Set.of(), 0f, 0f, true);
+			p.fallDistance = 0;
+			p.setHealth(p.getMaxHealth());
+			if (!st.started.contains(p.getUUID().toString())) {
+				st.started.add(p.getUUID().toString());
+				st.setDirty();
+				giveChips(p, START_CHIPS);
+			}
+			// Сразу шлём EV_LIFT_ARRIVAL (-1), чтобы клиент мгновенно подхватил чёрный экран без вспышки и плавно зажёг свет!
+			if (ServerPlayNetworking.canSend(p, HubPayloads.Room5State.TYPE)) {
+				ServerPlayNetworking.send(p, new HubPayloads.Room5State(
+						money(p), st.bank, GOAL, EV_LIFT_ARRIVAL, 0, (taxTimer + 19) / 20, st.won, ""));
+			}
 		}
 	}
 
@@ -678,6 +774,8 @@ public final class Room5 {
 		bankBoard = null;
 		statusBoard = null;
 		vaultDoorEnt = null;
+		elevatorLeftEnt = null;
+		elevatorRightEnt = null;
 		goldChipEnt = null;
 		List<Entity> stale = new ArrayList<>();
 		for (Entity e : l.getAllEntities()) if (e.getTags().contains(TAG)) stale.add(e);
@@ -716,10 +814,14 @@ public final class Room5 {
 		// 1. НАШИ 7 ФИРМЕННЫХ 3D-МОДЕЛЕЙ (Сейф, Лифт, Хрустальная Люстра Ротонды, Рояль, Пальмы, Чаша, Звонок!)
 		// Главная 3-ярусная Хрустально-Золотая Люстра строго на цепи от купола (y_top=32 -> 74.0)
 		spawnModel(l, "room5_grand_chandelier", CX + 0.5, 69.8, CZ + 0.5, 0f, 2.8f);
-		// Арт-Деко Лифт «Этаж 5» на северной стене (смотрит на юг +Z -> yaw=0)
-		spawnModel(l, "room5_elevator_door", CX + 0.5, FLOOR + 2.1, Z0 + 1.05, 0f, 2.2f);
-		// Бронированный Сейф выхода «$10,000» на южной стене (смотрит на север -Z -> yaw=180)
-		vaultDoorEnt = spawnModel(l, "room5_vault_door", CX + 0.5, FLOOR + 2.8, Z1 - 0.85, 180f, 2.4f);
+		// Арт-Деко Лифт «Этаж 5» на северной стене: неподвижная рама с циферблатом + 2 разъезжающиеся золотые створки!
+		spawnModel(l, "room5_elevator_frame", CX + 0.5, FLOOR + 2.1, Z0 + 0.85, 0f, 2.2f);
+		elevatorLeftEnt = spawnModel(l, "room5_elevator_left", CX + 0.5, FLOOR + 2.1, Z0 + 0.88, 0f, 2.2f);
+		elevatorRightEnt = spawnModel(l, "room5_elevator_right", CX + 0.5, FLOOR + 2.1, Z0 + 0.88, 0f, 2.2f);
+		applyElevatorDoors(l, elevatorTimer > 0 ? 0.0f : 1.0f);
+		// Бронированный Сейф выхода «$10,000» на южной стене: отдельная неподвижная рама + 100% сплошная поворотная бронедверь!
+		spawnModel(l, "room5_vault_frame", CX + 0.5, FLOOR + 2.8, Z1 - 0.35, 0f, 2.4f);
+		vaultDoorEnt = spawnModel(l, "room5_vault_door", CX + 0.5, FLOOR + 2.8, Z1 - 0.35, 0f, 2.4f);
 		updateVaultDoorEntity(l, state(l.getServer()).won);
 		// Концертный Рояль на красной сцене рядом с Баром «У Вадима»
 		spawnModel(l, "room5_grand_piano", CX - 9.5, FLOOR + 1.725, CZ - 11.0, 35f, 1.45f);
@@ -753,18 +855,46 @@ public final class Room5 {
 				Component.literal("КРЕДИТ КРОВЬЮ\n").withStyle(ChatFormatting.RED, ChatFormatting.BOLD)
 						.append(Component.literal("ПКМ: -3 сердца -> +5 фишек ($500)").withStyle(ChatFormatting.YELLOW)));
 
-		// 3D-Звонок «Выкуп друга» на восточном столике подиума
+		// 3D-Звонок «Выкуп друга» на восточном столике подиума (1 раз на игрока!)
 		spawnModel(l, "room5_revive_bell", CX + 4.5, FLOOR + 3.40, CZ + 0.5, 0f, 0.80f);
 		spawnButton(l, REVIVE_BTN, CX + 4.5, FLOOR + 2.0, CZ + 0.5, 1.5f, 2.2f);
 		spawnLabel(l, CX + 4.5, FLOOR + 4.35, CZ + 0.5,
 				Component.literal("ВЫКУП ДРУГА\n").withStyle(ChatFormatting.GREEN, ChatFormatting.BOLD)
-						.append(Component.literal("ПКМ: -5 фишек ($500) -> воскресить").withStyle(ChatFormatting.GRAY)));
+						.append(Component.literal("ПКМ: -5 фишек ($500) · 1 раз на игрока").withStyle(ChatFormatting.GRAY)));
 
-		// Коктейль в Баре «У Вадима» (лечит после Кредита кровью + даёт скорость!)
+		// Кнопка «Каторжные работы» (юго-запад ресепшена: добыча говна без монстров)
+		spawnItemIcon(l, new ItemStack(Items.NETHERITE_PICKAXE), CX - 3.5, FLOOR + 3.55, CZ + 2.5, 0.85f);
+		spawnButton(l, MINE_BTN, CX - 3.5, FLOOR + 2.0, CZ + 2.5, 1.7f, 2.3f);
+		spawnLabel(l, CX - 3.5, FLOOR + 4.35, CZ + 2.5,
+				Component.literal("КАТОРЖНЫЕ РАБОТЫ\n").withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD)
+						.append(Component.literal("ПКМ: добывать говно (1 говно = 1 фишка)").withStyle(ChatFormatting.YELLOW)));
+
+		// Отдельная структура «Приёмка говна» (юго-восток ресепшена: сдача говна 1 к 1 в фишки!)
+		spawnItemIcon(l, new ItemStack(ru.vadim.block.Room3Blocks.GOVNO_ITEM), CX + 4.5, FLOOR + 3.50, CZ + 2.5, 0.85f);
+		spawnButton(l, POOP_BTN, CX + 4.5, FLOOR + 2.0, CZ + 2.5, 1.9f, 2.3f);
+		spawnLabel(l, CX + 4.5, FLOOR + 4.35, CZ + 2.5,
+				Component.literal("ПРИЁМКА ГОВНА\n").withStyle(ChatFormatting.GREEN, ChatFormatting.BOLD)
+						.append(Component.literal("ПКМ: сдать всё говно (1 шт. = 1 фишка / $100)").withStyle(ChatFormatting.YELLOW)));
+
+		// Коктейль в Баре «У Вадима» (только скорость, без лечения!)
 		spawnButton(l, BAR_BTN, CX - 15.0, FLOOR + 1.0, CZ - 15.8, 2.4f, 2.0f);
 		spawnLabel(l, CX - 15.0, FLOOR + 3.35, CZ - 15.8,
 				Component.literal("БАР «У ВАДИМА»\n").withStyle(ChatFormatting.AQUA, ChatFormatting.BOLD)
-						.append(Component.literal("ПКМ: 1 фишка ($100) -> Лечение + Скорость").withStyle(ChatFormatting.GRAY)));
+						.append(Component.literal("ПКМ: 1 фишка ($100) -> Скорость 60с").withStyle(ChatFormatting.GRAY)));
+	}
+
+	private static void spawnItemIcon(ServerLevel l, ItemStack stack, double x, double y, double z, float scale) {
+		Display.ItemDisplay d = EntityType.ITEM_DISPLAY.create(l, EntitySpawnReason.TRIGGERED);
+		if (d == null) return;
+		d.setItemStack(stack);
+		d.setItemTransform(ItemDisplayContext.NONE);
+		d.setBillboardConstraints(Display.BillboardConstraints.VERTICAL);
+		d.setBrightnessOverride(Brightness.FULL_BRIGHT);
+		d.setPos(x, y, z);
+		d.setTransformation(new Transformation(null, null, new Vector3f(scale), null));
+		d.addTag(TAG);
+		live.add(d);
+		l.addFreshEntity(d);
 	}
 
 	static Display.TextDisplay spawnText(ServerLevel l, double x, double y, double z, float scale, Display.BillboardConstraints bb) {
@@ -825,6 +955,8 @@ public final class Room5 {
 			if (entity.getTags().contains(BANK_BTN)) { depositBank((ServerLevel) level, sp); return InteractionResult.SUCCESS; }
 			if (entity.getTags().contains(BLOOD_BTN)) { bloodLoan((ServerLevel) level, sp); return InteractionResult.SUCCESS; }
 			if (entity.getTags().contains(REVIVE_BTN)) { buyRevive((ServerLevel) level, sp); return InteractionResult.SUCCESS; }
+			if (entity.getTags().contains(MINE_BTN)) { Room5Mine.enter((ServerLevel) level, sp); return InteractionResult.SUCCESS; }
+			if (entity.getTags().contains(POOP_BTN)) { depositPoop((ServerLevel) level, sp); return InteractionResult.SUCCESS; }
 			if (entity.getTags().contains(BAR_BTN)) { buyCocktail((ServerLevel) level, sp); return InteractionResult.SUCCESS; }
 			if (entity.getTags().contains(GOLD_CHIP_TAG)) { grabGoldChip((ServerLevel) level, sp); return InteractionResult.SUCCESS; }
 			return InteractionResult.PASS;
@@ -897,6 +1029,8 @@ public final class Room5 {
 	}
 
 	public static void enter(ServerLevel l, ServerPlayer p) {
+		Room4Final.deduplicateKnife(p);
+		Room5Mine.stripMinePick(p);
 		if (!p.isCreative()) p.setGameMode(GameType.ADVENTURE);
 		p.teleportTo(l, SPAWN.x, SPAWN.y, SPAWN.z, Set.of(), 0f, 0f, true);
 		p.fallDistance = 0;
@@ -921,7 +1055,7 @@ public final class Room5 {
 		int needChips = Math.max(1, (GOAL - st.bank + CHIP_VALUE - 1) / CHIP_VALUE);
 		int chips = Math.min(have, Math.min(want, needChips));
 		if (chips <= 0) {
-			p.displayClientMessage(Component.literal("Нет фишек! Возьми «Кредит кровью» слева или попроси у друзей!").withStyle(ChatFormatting.RED), true);
+			p.displayClientMessage(Component.literal("Нет фишек! Возьми «Кредит кровью», сходи на «Каторжные работы» (добыча говна) или попроси у друзей!").withStyle(ChatFormatting.RED), true);
 			return;
 		}
 		takeChips(p, chips);
@@ -953,17 +1087,44 @@ public final class Room5 {
 		p.hurtServer(l, l.damageSources().magic(), 6.0f);
 	}
 
+	private static void depositPoop(ServerLevel l, ServerPlayer p) {
+		int n = Room5Mine.takeAllGovno(p);
+		if (n <= 0) {
+			p.displayClientMessage(Component.literal("У тебя нет говна! Иди на «Каторжные работы» (слева на ресепшене) и добудь киркой!").withStyle(ChatFormatting.YELLOW), true);
+			return;
+		}
+		giveChips(p, n);
+		l.playSound(null, CX + 4.5, FLOOR + 2.6, CZ + 2.5, SoundEvents.COMPOSTER_FILL_SUCCESS, SoundSource.BLOCKS, 1.0f, 0.9f);
+		l.playSound(null, CX + 4.5, FLOOR + 2.6, CZ + 2.5, SoundEvents.EXPERIENCE_ORB_PICKUP, SoundSource.BLOCKS, 0.9f, 1.3f);
+		l.sendParticles(new DustParticleOptions(0x4ADE80, 1.35f), CX + 4.5, FLOOR + 3.2, CZ + 2.5, 22, 0.35, 0.35, 0.35, 0.05);
+		p.displayClientMessage(Component.literal("Сдано " + n + " говна -> получено +" + n + " фиш. ($" + (n * CHIP_VALUE) + ")!")
+				.withStyle(ChatFormatting.GREEN, ChatFormatting.BOLD), true);
+	}
+
 	private static void buyRevive(ServerLevel l, ServerPlayer p) {
 		if (deadPlayers.isEmpty()) {
 			p.displayClientMessage(Component.literal("Все живы — выкупать некого!").withStyle(ChatFormatting.GRAY), true);
+			return;
+		}
+		CState st = state(l.getServer());
+		UUID targetId = null;
+		for (UUID id : deadPlayers) {
+			if (!st.revivedOnce.contains(id.toString())) {
+				targetId = id;
+				break;
+			}
+		}
+		if (targetId == null) {
+			p.displayClientMessage(Component.literal("Упавшие игроки уже использовали свой единственный выкуп (1 раз на человека)!").withStyle(ChatFormatting.RED), true);
 			return;
 		}
 		if (!takeChips(p, 5)) {
 			p.displayClientMessage(Component.literal("Нужно 5 фишек ($500) на выкуп друга!").withStyle(ChatFormatting.RED), true);
 			return;
 		}
-		UUID targetId = deadPlayers.iterator().next();
 		deadPlayers.remove(targetId);
+		st.revivedOnce.add(targetId.toString());
+		st.setDirty();
 		ServerPlayer target = l.getServer().getPlayerList().getPlayer(targetId);
 		if (target != null) {
 			if (!target.isCreative()) target.setGameMode(GameType.ADVENTURE);
@@ -971,7 +1132,7 @@ public final class Room5 {
 			target.teleportTo(l, CX + 0.5, FLOOR + 2.0, CZ + 3.5, Set.of(), 180f, 0f, true);
 			l.sendParticles(ParticleTypes.TOTEM_OF_UNDYING, CX + 0.5, FLOOR + 2.8, CZ + 3.5, 30, 0.4, 0.5, 0.4, 0.15);
 			l.playSound(null, CX + 0.5, FLOOR + 2.5, CZ + 3.5, SoundEvents.TOTEM_USE, SoundSource.PLAYERS, 0.9f, 1.0f);
-			notifyAll(l, target.getName().getString() + " ВЫКУПЛЕН ИЗ ДОЛГОВ!");
+			notifyAll(l, target.getName().getString() + " ВЫКУПЛЕН (БОЛЬШЕ ВЫКУПИТЬ НЕЛЬЗЯ)!");
 		}
 	}
 
@@ -980,30 +1141,44 @@ public final class Room5 {
 			p.displayClientMessage(Component.literal("Коктейль стоит 1 фишку ($100)!").withStyle(ChatFormatting.RED), true);
 			return;
 		}
+		// Реген убран специально — чтобы игроки не абузили Кредит кровью через бар!
 		p.addEffect(new MobEffectInstance(MobEffects.SPEED, 1200, 0, false, false));
-		p.addEffect(new MobEffectInstance(MobEffects.REGENERATION, 160, 1, false, false));
 		l.playSound(null, p.getX(), p.getY(), p.getZ(), SoundEvents.GENERIC_DRINK.value(), SoundSource.PLAYERS, 0.9f, 1.1f);
-		p.displayClientMessage(Component.literal("Фирменный коктейль Вадима! Лечение и скорость!").withStyle(ChatFormatting.AQUA, ChatFormatting.BOLD), true);
+		p.displayClientMessage(Component.literal("Фирменный коктейль Вадима! Ускорение на 60 сек!").withStyle(ChatFormatting.AQUA, ChatFormatting.BOLD), true);
 	}
 
 	private static void onDeath(ServerPlayer p) {
 		ServerLevel l = (ServerLevel) p.level();
+		CState st = state(l.getServer());
 		p.setHealth(p.getMaxHealth());
 		deadPlayers.add(p.getUUID());
 		p.setGameMode(GameType.SPECTATOR);
 		List<ServerPlayer> all = playersInRoom5(l);
+		List<ServerPlayer> miners = Room5Mine.playersInMine(l);
 		int alive = 0;
 		for (ServerPlayer o : all) if (!deadPlayers.contains(o.getUUID()) && !o.isCreative()) alive++;
+		for (ServerPlayer o : miners) if (!deadPlayers.contains(o.getUUID()) && !o.isCreative() && !o.isSpectator()) alive++;
 		if (alive == 0) {
 			notifyAll(l, "ВСЕ СГОРЕЛИ В ДОЛГАХ · КАЗИНО СБРОШЕНО!");
 			resetAll(l);
 			for (ServerPlayer o : all) {
 				clearChips(o);
+				Room5Mine.takeAllGovno(o);
+				enter(l, o);
+			}
+			for (ServerPlayer o : miners) {
+				clearChips(o);
+				Room5Mine.takeAllGovno(o);
 				enter(l, o);
 			}
 			return;
 		}
-		notifyAll(l, p.getName().getString() + " УПАЛ В ДОЛГИ · ВЫКУП 5 ФИШЕК В БАНКЕ!");
+		if (st.revivedOnce.contains(p.getUUID().toString())) {
+			notifyAll(l, p.getName().getString() + " ПОГИБ НАВСЕГДА (ВЫКУП УЖЕ ИСПОЛЬЗОВАН)!");
+			p.displayClientMessage(Component.literal("Ты уже был выкуплен 1 раз — больше возродиться в казино нельзя!").withStyle(ChatFormatting.RED, ChatFormatting.BOLD), false);
+		} else {
+			notifyAll(l, p.getName().getString() + " УПАЛ В ДОЛГИ · ВЫКУП 5 ФИШЕК (1 РАЗ)!");
+		}
 	}
 
 	private static void winCasino(ServerLevel l) {
@@ -1114,6 +1289,37 @@ public final class Room5 {
 		if (bankBoard == null || bankBoard.isRemoved()) setup(l);
 		if (st.won != vaultOpened) buildVaultFrame(l, st.won);
 
+		// Анимация прибытия лифта из Комнаты 4: пауза в темноте → свет загорается → ДИНЬ! → золотые двери разъезжаются!
+		if (elevatorTimer > 0) {
+			elevatorTimer++;
+			if (elevatorTimer == 8) {
+				l.playSound(null, LIFT_CABIN.x, LIFT_CABIN.y + 1.5, LIFT_CABIN.z, ModSounds.ZAVOD_HATCH_MOVE, SoundSource.BLOCKS, 0.7f, 0.72f);
+			} else if (elevatorTimer == 14) {
+				l.playSound(null, LIFT_CABIN.x, LIFT_CABIN.y + 1.5, LIFT_CABIN.z, SoundEvents.IRON_TRAPDOOR_CLOSE, SoundSource.BLOCKS, 0.85f, 0.6f);
+			} else if (elevatorTimer == 32) {
+				l.playSound(null, CX + 0.5, FLOOR + 2.5, Z0 + 0.5, SoundEvents.BELL_BLOCK, SoundSource.BLOCKS, 1.2f, 1.45f);
+				l.playSound(null, CX + 0.5, FLOOR + 2.5, Z0 + 0.5, SoundEvents.EXPERIENCE_ORB_PICKUP, SoundSource.BLOCKS, 0.9f, 1.55f);
+				notifyAll(l, "ЭТАЖ 5 · КАЗИНО ВАДИМА!");
+			} else if (elevatorTimer == 36) {
+				l.playSound(null, CX + 0.5, FLOOR + 2.2, Z0 + 0.8, ModSounds.ZAVOD_HATCH_MOVE, SoundSource.BLOCKS, 0.85f, 1.15f);
+				l.playSound(null, CX + 0.5, FLOOR + 2.2, Z0 + 0.8, SoundEvents.IRON_DOOR_OPEN, SoundSource.BLOCKS, 0.9f, 0.8f);
+			}
+			if (elevatorTimer >= 36 && elevatorTimer <= 64) {
+				float t = (elevatorTimer - 36) / 28.0f;
+				float ease = 1.0f - (1.0f - t) * (1.0f - t);
+				applyElevatorDoors(l, ease);
+			}
+			if (elevatorTimer == 46) {
+				setElevatorBarriers(l, false);
+				l.sendParticles(new DustParticleOptions(0xFACC15, 1.3f), CX + 0.5, FLOOR + 2.3, Z0 + 1.1, 28, 1.1, 0.9, 0.3, 0.04);
+			}
+			if (elevatorTimer >= 66) {
+				elevatorTimer = 0;
+				setElevatorBarriers(l, false);
+				applyElevatorDoors(l, 1.0f);
+			}
+		}
+
 		for (ServerPlayer p : here) {
 			if (p.isSpectator() && !p.isCreative()) {
 				double cx = Math.max(X0 + 1.0, Math.min(X1 - 1.0, p.getX()));
@@ -1190,14 +1396,19 @@ public final class Room5 {
 		st.bank = 0;
 		st.won = false;
 		st.started.clear();
+		st.revivedOnce.clear();
 		st.setDirty();
 		deadPlayers.clear();
 		activeEvent = EV_NONE;
 		eventTicks = 0;
 		taxTimer = TAX_PERIOD;
+		elevatorTimer = 0;
+		setElevatorBarriers(l, false);
+		applyElevatorDoors(l, 1.0f);
 		clearGoldChip();
 		buildVaultFrame(l, false);
 		updateBankBoard(l.getServer());
+		Room5Mine.setup(l);
 	}
 
 	public static void debugWin(ServerLevel l) { addBank(l, GOAL); }
@@ -1205,6 +1416,7 @@ public final class Room5 {
 	public static String debug(MinecraftServer server) {
 		CState st = state(server);
 		return "Казино Вадима (MineVegas): банк $" + st.bank + "/$" + GOAL + ", победа=" + st.won
+				+ ", выкуплено=" + st.revivedOnce.size()
 				+ ", ивент=" + activeEvent + " (" + eventTicks + "т), аренда через " + (taxTimer / 20) + "с";
 	}
 
@@ -1216,17 +1428,20 @@ public final class Room5 {
 		static final Codec<CState> CODEC = RecordCodecBuilder.create(i -> i.group(
 				Codec.INT.fieldOf("bank").forGetter(s -> s.bank),
 				Codec.BOOL.fieldOf("won").forGetter(s -> s.won),
-				Codec.STRING.listOf().optionalFieldOf("started", List.of()).forGetter(s -> new ArrayList<>(s.started))
-		).apply(i, (b, w, st) -> {
+				Codec.STRING.listOf().optionalFieldOf("started", List.of()).forGetter(s -> new ArrayList<>(s.started)),
+				Codec.STRING.listOf().optionalFieldOf("revived_once", List.of()).forGetter(s -> new ArrayList<>(s.revivedOnce))
+		).apply(i, (b, w, st, rv) -> {
 			CState s = new CState();
 			s.bank = b;
 			s.won = w;
 			s.started.addAll(st);
+			s.revivedOnce.addAll(rv);
 			return s;
 		}));
 		static final SavedDataType<CState> TYPE = new SavedDataType<>("vadim_room5_casino_v2", CState::new, CODEC, null);
 		int bank = 0;
 		boolean won = false;
 		final Set<String> started = new HashSet<>();
+		final Set<String> revivedOnce = new HashSet<>();
 	}
 }

@@ -152,7 +152,7 @@ public final class Hub {
 		ServerLevel zavod = Places.zavod(server);
 		if (zavod != null) Zavod.ensure(zavod, false);
 		ServerLevel rooms = Places.rooms(server);
-		if (rooms != null) { Rooms.ensure(rooms); Room1.setup(rooms); Room2.setup(rooms); Room3.setup(rooms); Room5.setup(rooms); }
+		if (rooms != null) { Rooms.ensure(rooms); Room1.setup(rooms); Room2.setup(rooms); Room3.setup(rooms); Room5.setup(rooms); Room5Mine.setup(rooms); }
 	}
 
 	public static void rebuildZavod(MinecraftServer server) {

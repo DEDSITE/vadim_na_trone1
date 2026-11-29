@@ -15,7 +15,7 @@ public abstract class LightTextureMixin {
 	private float vadim$gamma(float original) {
 		if (ClientZone.zavod()) return 0.35f;
 		if (ClientZone.studio()) return 0.45f;   // студия: тёплый свет абажуров
-		if (ClientZone.room3()) return original;   // мини-мир: обычная яркость
+		if (ClientZone.room3() || ClientZone.room5Mine()) return original;   // мини-мир и каторга: обычная яркость
 		if (ClientZone.room4()) return 0.1f;   // бэкрумс: светят только лампы, без них — темно
 		if (ClientZone.room5()) return 0.72f;  // казино: яркий богатый свет люстры и неона
 		if (ClientZone.rooms()) return 0.2f;   // на заводе чуть светлее: ночь, но дорогу видно
@@ -39,14 +39,14 @@ public abstract class LightTextureMixin {
 			at = @At(value = "INVOKE", target = "Lnet/minecraft/client/player/LocalPlayer;hasEffect(Lnet/minecraft/core/Holder;)Z"))
 	private boolean vadim$room3Bright(net.minecraft.client.player.LocalPlayer p, net.minecraft.core.Holder<net.minecraft.world.effect.MobEffect> eff,
 			com.llamalad7.mixinextras.injector.wrapoperation.Operation<Boolean> op) {
-		if ((ClientZone.room3() || ru.vadim.client.room.Room4CameraClient.nightActive()) && eff.equals(net.minecraft.world.effect.MobEffects.NIGHT_VISION)) return true;
+		if ((ClientZone.room3() || ClientZone.room5Mine() || ru.vadim.client.room.Room4CameraClient.nightActive()) && eff.equals(net.minecraft.world.effect.MobEffects.NIGHT_VISION)) return true;
 		return op.call(p, eff);
 	}
 
 	@com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation(method = "updateLightTexture",
 			at = @At(value = "INVOKE", target = "Lnet/minecraft/client/renderer/GameRenderer;getNightVisionScale(Lnet/minecraft/world/entity/LivingEntity;F)F"))
 	private float vadim$room3Scale(net.minecraft.world.entity.LivingEntity e, float pt, com.llamalad7.mixinextras.injector.wrapoperation.Operation<Float> op) {
-		if ((ClientZone.room3() || ru.vadim.client.room.Room4CameraClient.nightActive()) && !e.hasEffect(net.minecraft.world.effect.MobEffects.NIGHT_VISION)) return 1f;
+		if ((ClientZone.room3() || ClientZone.room5Mine() || ru.vadim.client.room.Room4CameraClient.nightActive()) && !e.hasEffect(net.minecraft.world.effect.MobEffects.NIGHT_VISION)) return 1f;
 		return op.call(e, pt);
 	}
 

@@ -273,11 +273,28 @@ public final class Room4Final {
 	}
 
 	public static void giveKnifeItem(ServerPlayer p) {
-		if (p.getInventory().contains(new ItemStack(ModItems.KNIFE))) return;
+		if (deduplicateKnife(p)) return;
 		ItemStack knife = new ItemStack(ModItems.KNIFE);
 		knife.set(DataComponents.CUSTOM_NAME, Component.literal("Нож — воспользуйся, когда придёт время")
 				.withStyle(s -> s.withItalic(false).withColor(ChatFormatting.RED)));
 		if (!p.getInventory().add(knife)) p.drop(knife, false);
+	}
+
+	/** Оставляет у игрока максимум 1 нож (чистит любые дубликаты). Возвращает true, если нож уже есть. */
+	public static boolean deduplicateKnife(ServerPlayer p) {
+		boolean found = false;
+		var inv = p.getInventory();
+		for (int i = 0; i < inv.getContainerSize(); i++) {
+			ItemStack st = inv.getItem(i);
+			if (!st.is(ModItems.KNIFE)) continue;
+			if (!found) {
+				found = true;
+				if (st.getCount() > 1) st.setCount(1);
+			} else {
+				inv.setItem(i, ItemStack.EMPTY);
+			}
+		}
+		return found;
 	}
 
 	private static ItemStack createReviveHead(ServerPlayer mate) {
@@ -839,15 +856,13 @@ public final class Room4Final {
 
 			for (ServerPlayer p : here) {
 				clearRoom4ItemsKeepKnife(p);
-				Room5.enter(l, p);
-				if (ServerPlayNetworking.canSend(p, HubPayloads.ZavodFinal.TYPE)) {
-					ServerPlayNetworking.send(p, new HubPayloads.ZavodFinal(3, 0));
-				}
+				deduplicateKnife(p);
 				if (ServerPlayNetworking.canSend(p, HubPayloads.Room4FinalState.TYPE)) {
 					ServerPlayNetworking.send(p, new HubPayloads.Room4FinalState(0f, 0, 0, 0, false, false, ""));
 				}
 			}
-			l.playSound(null, Room5.SPAWN.x, Room5.SPAWN.y + 1.5, Room5.SPAWN.z, SoundEvents.IRON_DOOR_OPEN, SoundSource.BLOCKS, 1.0f, 0.85f);
+			// Переносим всех прямо в кабину золотого лифта Комнаты 5: тёмный экран плавно загорается, и перед ними разъезжаются золотые двери!
+			Room5.startElevatorArrival(l, here);
 		}
 	}
 

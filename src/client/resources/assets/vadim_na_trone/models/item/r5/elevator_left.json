@@ -1,0 +1,78 @@
+{
+  "textures": {
+    "el": "vadim_na_trone:item/r5/elevator_left",
+    "gold": "vadim_na_trone:item/r5/gold",
+    "brass": "vadim_na_trone:item/r5/brass",
+    "particle": "vadim_na_trone:item/r5/elevator_left"
+  },
+  "elements": [
+    {
+      "from": [
+        -4.5,
+        0,
+        6.8
+      ],
+      "to": [
+        8.0,
+        24.5,
+        9.2
+      ],
+      "faces": {
+        "north": {
+          "uv": [
+            0,
+            0,
+            16,
+            16
+          ],
+          "texture": "#el"
+        },
+        "south": {
+          "uv": [
+            0,
+            0,
+            16,
+            16
+          ],
+          "texture": "#el"
+        },
+        "east": {
+          "uv": [
+            0,
+            0,
+            16,
+            16
+          ],
+          "texture": "#brass"
+        },
+        "west": {
+          "uv": [
+            0,
+            0,
+            16,
+            16
+          ],
+          "texture": "#gold"
+        },
+        "up": {
+          "uv": [
+            0,
+            0,
+            16,
+            16
+          ],
+          "texture": "#gold"
+        },
+        "down": {
+          "uv": [
+            0,
+            0,
+            16,
+            16
+          ],
+          "texture": "#gold"
+        }
+      }
+    }
+  ]
+}

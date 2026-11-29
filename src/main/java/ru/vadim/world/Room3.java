@@ -176,6 +176,7 @@ public final class Room3 {
 		});
 		PlayerBlockBreakEvents.BEFORE.register((level, player, pos, state, be) -> {
 			if (level.dimension() != Places.ROOMS || player.isCreative()) return true;
+			if (Room5Mine.in(pos.getX() + 0.5, pos.getZ() + 0.5)) return Room5Mine.canBreak(pos, state);
 			if (!inRoom3(pos.getX() + 0.5, pos.getZ() + 0.5)) return false;
 			if (phase != P_WAIT && phase != P_GAME) return false;
 			return state.is(Blocks.OAK_LOG) || state.is(Blocks.OAK_LEAVES) || state.is(Blocks.OAK_SAPLING) || state.is(Room3Blocks.GOVNO) || state.is(Room3Blocks.ROCKET);

@@ -29,6 +29,8 @@ public final class Room5Client {
 	private static String banner = "";
 	private static int bannerTicks = 0;
 	private static int ticks = 0;
+	private static float arrivalFade = 0f;
+	private static int arrivalHold = 0;
 
 	private Room5Client() {}
 
@@ -36,7 +38,14 @@ public final class Room5Client {
 		money = p.money();
 		bank = p.bank();
 		goal = Math.max(1, p.goal());
-		eventId = p.eventId();
+		if (p.eventId() == Room5.EV_LIFT_ARRIVAL) {
+			// Бесшовный подхват чёрного экрана после поездки лифта из Комнаты 4 → плавное прояснение перед золотыми дверями!
+			arrivalFade = 1.0f;
+			arrivalHold = 12;
+			eventId = Room5.EV_NONE;
+		} else {
+			eventId = p.eventId();
+		}
 		eventSec = p.eventSec();
 		taxSec = p.taxSec();
 		won = p.won();
@@ -57,10 +66,14 @@ public final class Room5Client {
 		if (!ClientZone.room5() || mc.player == null) {
 			bannerTicks = 0;
 			eventId = 0;
+			arrivalFade = 0f;
+			arrivalHold = 0;
 			return;
 		}
 		ticks++;
 		if (bannerTicks > 0) bannerTicks--;
+		if (arrivalHold > 0) arrivalHold--;
+		else if (arrivalFade > 0f) arrivalFade = Math.max(0f, arrivalFade - 0.045f);
 	}
 
 	public static void render(GuiGraphics g, DeltaTracker dt) {
@@ -131,6 +144,12 @@ public final class Room5Client {
 			g.fill(cx - 10, cy - 6, cx + bw2 + 10, cy - 5, (ia << 24) | 0xCA8A04);
 			g.fill(cx - 10, cy + 12, cx + bw2 + 10, cy + 13, (ia << 24) | 0xCA8A04);
 			drawScaled(g, font, c, cx, cy, bsc, (ia << 24) | 0xFEF08A);
+		}
+
+		// Плавное загорание экрана в кабине золотого лифта после переезда из Комнаты 4
+		if (arrivalFade > 0.01f) {
+			int fa = Math.min(255, Math.max(0, Math.round(arrivalFade * 255f)));
+			g.fill(0, 0, w, h, fa << 24);
 		}
 	}
 

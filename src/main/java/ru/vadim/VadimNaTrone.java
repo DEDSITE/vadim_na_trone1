@@ -76,6 +76,7 @@ public class VadimNaTrone implements ModInitializer {
 		ru.vadim.world.Room4Operator.register();
 		ru.vadim.world.Room4Final.register();
 		ru.vadim.world.Room5.register();
+		ru.vadim.world.Room5Mine.register();
 		HubCommands.register();
 		LOG.info("Вадим сел на трон. Хочешь сыграть в игру?");
 	}

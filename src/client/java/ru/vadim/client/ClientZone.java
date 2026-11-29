@@ -40,6 +40,12 @@ public final class ClientZone {
 		return rooms() && mc.player != null && ru.vadim.world.Room5.inRoom5(mc.player.getX(), mc.player.getZ());
 	}
 
+	/** Каторжные работы (Говношахта Вадима, светлый мини-мир x 500..526). */
+	public static boolean room5Mine() {
+		var mc = net.minecraft.client.Minecraft.getInstance();
+		return rooms() && mc.player != null && ru.vadim.world.Room5Mine.in(mc.player.getX(), mc.player.getZ());
+	}
+
 	/** Студия (комната 2): в измерении комнат и внутри зала студии. */
 	public static boolean studio() {
 		var mc = net.minecraft.client.Minecraft.getInstance();

@@ -290,8 +290,22 @@ public final class HubCommands {
 					Room5.enter(l, p);
 					return 1;
 				}).then(Commands.literal("rebuild").executes(c -> {
-					Room5.build(Places.rooms(c.getSource().getServer()));
-					c.getSource().sendSuccess(() -> Component.literal("Комната 5 «Казино Вадима» перестроена заново"), true);
+					var l = Places.rooms(c.getSource().getServer());
+					Room5.build(l);
+					Room5Mine.build(l);
+					c.getSource().sendSuccess(() -> Component.literal("Комната 5 «Казино Вадима» и Каторга перестроены заново"), true);
+					return 1;
+				})).then(Commands.literal("arrive").executes(c -> {
+					var p = c.getSource().getPlayerOrException();
+					var l = Places.rooms(c.getSource().getServer());
+					Rooms.ensure(l);
+					Room5.startElevatorArrival(l, java.util.List.of(p));
+					return 1;
+				})).then(Commands.literal("mine").executes(c -> {
+					var p = c.getSource().getPlayerOrException();
+					var l = Places.rooms(c.getSource().getServer());
+					Rooms.ensure(l);
+					Room5Mine.enter(l, p);
 					return 1;
 				})).then(Commands.literal("money").then(Commands.argument("amount", com.mojang.brigadier.arguments.IntegerArgumentType.integer(-50000, 50000)).executes(c -> {
 					var p = c.getSource().getPlayerOrException();
