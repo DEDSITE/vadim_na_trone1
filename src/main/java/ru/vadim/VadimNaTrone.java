@@ -53,6 +53,8 @@ public class VadimNaTrone implements ModInitializer {
 		PayloadTypeRegistry.playS2C().register(HubPayloads.Room5State.TYPE, HubPayloads.Room5State.CODEC);
 		PayloadTypeRegistry.playS2C().register(HubPayloads.Room5Blackjack.TYPE, HubPayloads.Room5Blackjack.CODEC);
 		PayloadTypeRegistry.playC2S().register(HubPayloads.Room5BlackjackAct.TYPE, HubPayloads.Room5BlackjackAct.CODEC);
+		PayloadTypeRegistry.playS2C().register(HubPayloads.Room5CrashState.TYPE, HubPayloads.Room5CrashState.CODEC);
+		PayloadTypeRegistry.playC2S().register(HubPayloads.Room5CrashAct.TYPE, HubPayloads.Room5CrashAct.CODEC);
 		ModSounds.init();
 		ModParticles.init();
 		ModItems.init();

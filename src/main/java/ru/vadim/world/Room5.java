@@ -733,7 +733,10 @@ public final class Room5 {
 				st.setDirty();
 				giveChips(p, START_CHIPS);
 			}
-			// Сразу шлём EV_LIFT_ARRIVAL (-1), чтобы клиент мгновенно подхватил чёрный экран без вспышки и плавно зажёг свет!
+			// Сразу очищаем любые подсказки из Комнаты 4 (про лифт/призрака) и шлём EV_LIFT_ARRIVAL (-1)!
+			if (ServerPlayNetworking.canSend(p, HubPayloads.ZavodHint.TYPE)) {
+				ServerPlayNetworking.send(p, new HubPayloads.ZavodHint(0, 0f));
+			}
 			if (ServerPlayNetworking.canSend(p, HubPayloads.Room5State.TYPE)) {
 				ServerPlayNetworking.send(p, new HubPayloads.Room5State(
 						money(p), st.bank, goal, EV_LIFT_ARRIVAL, 0, (taxTimer + 19) / 20, st.won, ""));
@@ -1104,6 +1107,9 @@ public final class Room5 {
 			st.started.add(p.getUUID().toString());
 			st.setDirty();
 			giveChips(p, START_CHIPS);
+		}
+		if (ServerPlayNetworking.canSend(p, HubPayloads.ZavodHint.TYPE)) {
+			ServerPlayNetworking.send(p, new HubPayloads.ZavodHint(0, 0f));
 		}
 		pendingBanner.put(p.getUUID(), "КАЗИНО ВАДИМА · ДЕНЬ " + st.day + "/" + MAX_DAYS + " · ЦЕЛЬ $" + dayGoal(st.day) + "!");
 	}

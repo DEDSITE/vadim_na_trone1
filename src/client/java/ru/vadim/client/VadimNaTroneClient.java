@@ -137,6 +137,7 @@ public class VadimNaTroneClient implements ClientModInitializer {
 		// комната 5 «Казино Вадима» (этап 8)
 		ClientPlayNetworking.registerGlobalReceiver(HubPayloads.Room5State.TYPE, (p, ctx) -> ru.vadim.client.room.Room5Client.onState(p));
 		ClientPlayNetworking.registerGlobalReceiver(HubPayloads.Room5Blackjack.TYPE, (p, ctx) -> ru.vadim.client.room.Room5BlackjackScreen.onPacket(p));
+		ClientPlayNetworking.registerGlobalReceiver(HubPayloads.Room5CrashState.TYPE, (p, ctx) -> ru.vadim.client.room.Room5CrashScreen.onPacket(p));
 		ClientTickEvents.END_CLIENT_TICK.register(ru.vadim.client.room.Room5Client::tick);
 		HudRenderCallback.EVENT.register(ru.vadim.client.room.Room5Client::render);
 

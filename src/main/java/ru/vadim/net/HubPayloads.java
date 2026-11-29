@@ -274,4 +274,42 @@ public final class HubPayloads {
 				Room5BlackjackAct::new);
 		@Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
 	}
+
+	/** Комната 5: состояние Краш-Ракеты «Вадим-Икс» для игрового экрана в стиле MineVegas + Lucky Jet. */
+	public record Room5CrashState(boolean open, int phase, int phaseTick, double mult, double crashAt,
+			int yourChips, int yourBet, boolean yourCashed, double yourCashMult, int yourWinChips,
+			String betsText, String historyText) implements CustomPacketPayload {
+		public static final Type<Room5CrashState> TYPE = new Type<>(VadimNaTrone.id("room5_crash"));
+		public static final StreamCodec<RegistryFriendlyByteBuf, Room5CrashState> CODEC = StreamCodec.of(
+				(buf, v) -> {
+					buf.writeBoolean(v.open);
+					buf.writeVarInt(v.phase);
+					buf.writeVarInt(v.phaseTick);
+					buf.writeDouble(v.mult);
+					buf.writeDouble(v.crashAt);
+					buf.writeVarInt(v.yourChips);
+					buf.writeVarInt(v.yourBet);
+					buf.writeBoolean(v.yourCashed);
+					buf.writeDouble(v.yourCashMult);
+					buf.writeVarInt(v.yourWinChips);
+					buf.writeUtf(v.betsText, 512);
+					buf.writeUtf(v.historyText, 128);
+				},
+				buf -> new Room5CrashState(buf.readBoolean(), buf.readVarInt(), buf.readVarInt(),
+						buf.readDouble(), buf.readDouble(), buf.readVarInt(), buf.readVarInt(),
+						buf.readBoolean(), buf.readDouble(), buf.readVarInt(),
+						buf.readUtf(512), buf.readUtf(128))
+		);
+		@Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+	}
+
+	/** Комната 5, клиент → сервер: действие на экране Краш-Ракеты (0 поставить amount фишек, 1 стоп/забрать, 2 закрыть экран). */
+	public record Room5CrashAct(int action, int amount) implements CustomPacketPayload {
+		public static final Type<Room5CrashAct> TYPE = new Type<>(VadimNaTrone.id("room5_crash_act"));
+		public static final StreamCodec<RegistryFriendlyByteBuf, Room5CrashAct> CODEC = StreamCodec.composite(
+				ByteBufCodecs.VAR_INT, Room5CrashAct::action,
+				ByteBufCodecs.VAR_INT, Room5CrashAct::amount,
+				Room5CrashAct::new);
+		@Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+	}
 }

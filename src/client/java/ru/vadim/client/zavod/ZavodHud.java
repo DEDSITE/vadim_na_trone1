@@ -38,7 +38,11 @@ public final class ZavodHud {
 	}
 
 	public static void tick() {
-		if (!ClientZone.zavod() && !ClientZone.rooms()) { hint = 0; alpha = 0f; return; }
+		if ((!ClientZone.zavod() && !ClientZone.rooms()) || ClientZone.room5() || ClientZone.room5Mine()) {
+			hint = 0;
+			alpha = 0f;
+			return;
+		}
 		alpha += ((hint != 0 ? 1f : 0f) - alpha) * 0.25f;
 		shown += (progress - shown) * 0.4f;
 	}
@@ -112,7 +116,7 @@ public final class ZavodHud {
 	}
 
 	public static void render(GuiGraphics g, DeltaTracker dt) {
-		if (alpha < 0.02f || (!ClientZone.zavod() && !ClientZone.rooms())) return;
+		if (alpha < 0.02f || (!ClientZone.zavod() && !ClientZone.rooms()) || ClientZone.room5() || ClientZone.room5Mine()) return;
 		Minecraft mc = Minecraft.getInstance();
 		if (mc.options.hideGui) return;
 		Line ln = line(hint != 0 ? hint : lastHint);

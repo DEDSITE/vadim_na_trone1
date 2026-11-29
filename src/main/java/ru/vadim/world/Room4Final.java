@@ -860,6 +860,9 @@ public final class Room4Final {
 				if (ServerPlayNetworking.canSend(p, HubPayloads.Room4FinalState.TYPE)) {
 					ServerPlayNetworking.send(p, new HubPayloads.Room4FinalState(0f, 0, 0, 0, false, false, ""));
 				}
+				if (ServerPlayNetworking.canSend(p, HubPayloads.ZavodHint.TYPE)) {
+					ServerPlayNetworking.send(p, new HubPayloads.ZavodHint(0, 0f));
+				}
 			}
 			// Переносим всех прямо в кабину золотого лифта Комнаты 5: тёмный экран плавно загорается, и перед ними разъезжаются золотые двери!
 			Room5.startElevatorArrival(l, here);
