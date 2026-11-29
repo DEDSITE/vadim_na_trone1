@@ -19,7 +19,9 @@
 		"NewsGuiMixin",
 		"NewsHandMixin",
 		"OperatorNightVisionMixin",
-		"Room1TurnMixin"
+		"Room1TurnMixin",
+		"Room4HideLocatorBarMixin",
+		"Room4HideNameTagMixin"
 	],
 	"injectors": {
 		"defaultRequire": 1

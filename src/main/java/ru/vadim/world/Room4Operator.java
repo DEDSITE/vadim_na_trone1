@@ -127,7 +127,7 @@ public final class Room4Operator {
 				if (findWallForOutlet(lay, c[0], c[1], slot, s)) placed++;
 			}
 		}
-		// 12 меток Вадима (по 4 на сектор), стрелки указывают к центру/лифту
+		// 45 меток Вадима (по 15 на сектор), стрелки указывают к центру/лифту — чтобы игроки понимали, куда бежать!
 		markSpots = new ArrayList<>();
 		for (int s = 0; s < 3; s++) {
 			List<int[]> cells = new ArrayList<>();
@@ -139,7 +139,7 @@ public final class Room4Operator {
 			java.util.Collections.shuffle(cells, r);
 			int added = 0;
 			for (int[] c : cells) {
-				if (added >= 4) break;
+				if (added >= 15) break;
 				MarkSpot ms = findWallForMark(lay, c[0], c[1]);
 				if (ms != null) { markSpots.add(ms); added++; }
 			}

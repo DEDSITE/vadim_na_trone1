@@ -63,6 +63,8 @@ public class SkinwalkerEntity extends PathfinderMob {
 	private boolean debugSpawned;
 	private boolean panicHunt;
 	private int panicHitCd;
+	private UUID ignoreTargetId;
+	private int ignoreTargetTicks;
 	private int roamSprintTicks;
 	private int roamPauseTicks;
 	private int roamSprintCd;
@@ -315,10 +317,13 @@ public class SkinwalkerEntity extends PathfinderMob {
 
 	/** Фаза 2: быстрая умная погоня; переагривается на ближайшего игрока и бьёт любого вплотную! */
 	private void tickChase(ServerLevel l) {
+		if (ignoreTargetTicks > 0) {
+			if (--ignoreTargetTicks == 0) ignoreTargetId = null;
+		}
 		if (panicHitCd > 0) {
 			panicHitCd--;
 			getNavigation().stop();
-			ServerPlayer near = findNearestAnyPrey(l);
+			ServerPlayer near = findNearestAnyPrey(l, true);
 			if (near != null) getLookControl().setLookAt(near, 90f, 90f);
 			return;
 		}
@@ -326,13 +331,20 @@ public class SkinwalkerEntity extends PathfinderMob {
 		ServerPlayer target = huntTarget == null ? null : l.getServer().getPlayerList().getPlayer(huntTarget);
 		if (target != null && !isValidPrey(target)) target = null;
 
-		// 1. Всегда проверяем видимых игроков (и в панике — ближайшего по всей карте!)
+		// 1. Всегда проверяем видимых игроков (и в панике — ближайшего по всей карте; при смене цели после удара не липнет к только что ударенному!)
 		if (panicHunt) {
-			ServerPlayer nearestVis = findNearestVisiblePrey(l, 20.0);
-			ServerPlayer nearestAny = findNearestAnyPrey(l);
-			target = nearestVis != null ? nearestVis : nearestAny;
+			ServerPlayer nearestVis = findNearestVisiblePrey(l, 20.0, false);
+			ServerPlayer nearestAny = findNearestAnyPrey(l, false);
+			if (nearestVis != null) {
+				target = nearestVis;
+			} else if (nearestAny != null) {
+				target = nearestAny;
+			} else {
+				// Если остался только тот самый ударенный игрок (один не у лифта) — возвращаемся к нему после кулдауна
+				target = findNearestAnyPrey(l, true);
+			}
 		} else {
-			ServerPlayer closestVisible = findNearestVisiblePrey(l, 32.0);
+			ServerPlayer closestVisible = findNearestVisiblePrey(l, 32.0, true);
 			if (closestVisible != null) {
 				if (target == null) {
 					target = closestVisible;
@@ -352,8 +364,9 @@ public class SkinwalkerEntity extends PathfinderMob {
 			return;
 		}
 
-		// 2. Если ЛЮБОЙ живой игрок оказался прямо вплотную (< 2.15 бл.) — бьём его сразу!
+		// 2. Если ЛЮБОЙ живой игрок (кроме только что ударенного, от которого убегаем к другому) оказался вплотную (< 2.15 бл.) — бьём сразу!
 		for (ServerPlayer p : l.players()) {
+			if (ignoreTargetTicks > 0 && p.getUUID().equals(ignoreTargetId)) continue;
 			if (isValidPrey(p) && distanceToSqr(p) < 2.15 * 2.15 && hasLineOfSight(p)) {
 				hitAndVanish(l, p);
 				return;
@@ -362,7 +375,7 @@ public class SkinwalkerEntity extends PathfinderMob {
 
 		boolean sees = hasLineOfSight(target);
 		double dist2 = distanceToSqr(target);
-		double chaseSpeed = 1.335; // ~5.9 бл/с: чуть быстрее обычного спринта (5.61), уверенно отрываться спринт-прыжком (7.13)!
+		double chaseSpeed = 1.357; // ~6.0 бл/с: быстрее обычного спринта (5.61), но спринт-прыжком (7.13) убежать реально!
 		boolean avoidExit = !debugSpawned && !panicHunt;
 
 		Vec3 dest;
@@ -482,11 +495,24 @@ public class SkinwalkerEntity extends PathfinderMob {
 		DamageSource src = l.getDifficulty() == Difficulty.PEACEFUL ? damageSources().generic() : damageSources().mobAttack(this);
 		target.hurtServer(l, src, 10.0f);
 		if (panicHunt) {
-			// В аварийной охоте лифта не исчезает: короткая пауза 2.25 с после удара и снова несётся за выжившими!
-			panicHitCd = 45;
+			// Если вне лифта есть ещё живой игрок — сразу переагривается на него и убегает (8 с игнорирует ударенного)!
+			// Если остался только 1 игрок вне лифта — длинный кулдаун 5.5 с, чтобы был реальный шанс оторваться!
+			ServerPlayer other = findNearestOtherPrey(l, target.getUUID());
+			l.sendParticles(ParticleTypes.LARGE_SMOKE, getX(), getY() + 1.2, getZ(), 16, 0.45, 0.65, 0.45, 0.03);
+			lastNavGoal = null;
+			if (other != null) {
+				this.huntTarget = other.getUUID();
+				this.lastKnownPos = other.position();
+				this.ignoreTargetId = target.getUUID();
+				this.ignoreTargetTicks = 160; // 8 секунд не трогает ударенного, убегает за другим
+				this.panicHitCd = 14;         // короткий 0.7 с рывок и сразу уносится к другому!
+			} else {
+				this.ignoreTargetId = null;
+				this.ignoreTargetTicks = 0;
+				this.panicHitCd = 110;        // 5.5 с кулдауна, если остался один игрок вне лифта
+			}
 			chaseSoundTicks = 115;
 			getNavigation().stop();
-			l.sendParticles(ParticleTypes.LARGE_SMOKE, getX(), getY() + 1.2, getZ(), 12, 0.4, 0.6, 0.4, 0.02);
 			return;
 		}
 		stopChaseSounds(l);
@@ -507,21 +533,38 @@ public class SkinwalkerEntity extends PathfinderMob {
 	}
 
 	private ServerPlayer findNearestVisiblePrey(ServerLevel l, double radius) {
+		return findNearestVisiblePrey(l, radius, true);
+	}
+
+	private ServerPlayer findNearestVisiblePrey(ServerLevel l, double radius, boolean allowIgnored) {
 		ServerPlayer best = null;
 		double bestD = radius * radius;
 		for (ServerPlayer p : l.players()) {
 			if (!isValidPrey(p)) continue;
+			if (!allowIgnored && ignoreTargetTicks > 0 && p.getUUID().equals(ignoreTargetId)) continue;
 			double d = distanceToSqr(p);
 			if (d < bestD && hasLineOfSight(p)) { bestD = d; best = p; }
 		}
 		return best;
 	}
 
-	private ServerPlayer findNearestAnyPrey(ServerLevel l) {
+	private ServerPlayer findNearestAnyPrey(ServerLevel l, boolean allowIgnored) {
 		ServerPlayer best = null;
 		double bestD = Double.MAX_VALUE;
 		for (ServerPlayer p : l.players()) {
 			if (!isValidPrey(p)) continue;
+			if (!allowIgnored && ignoreTargetTicks > 0 && p.getUUID().equals(ignoreTargetId)) continue;
+			double d = distanceToSqr(p);
+			if (d < bestD) { bestD = d; best = p; }
+		}
+		return best;
+	}
+
+	private ServerPlayer findNearestOtherPrey(ServerLevel l, UUID exclude) {
+		ServerPlayer best = null;
+		double bestD = Double.MAX_VALUE;
+		for (ServerPlayer p : l.players()) {
+			if (p.getUUID().equals(exclude) || !isValidPrey(p)) continue;
 			double d = distanceToSqr(p);
 			if (d < bestD) { bestD = d; best = p; }
 		}
