@@ -50,6 +50,9 @@ public class VadimNaTrone implements ModInitializer {
 		PayloadTypeRegistry.playC2S().register(HubPayloads.Room1Skip.TYPE, HubPayloads.Room1Skip.CODEC);
 		PayloadTypeRegistry.playS2C().register(HubPayloads.Room2State.TYPE, HubPayloads.Room2State.CODEC);
 		PayloadTypeRegistry.playS2C().register(HubPayloads.Room3State.TYPE, HubPayloads.Room3State.CODEC);
+		PayloadTypeRegistry.playS2C().register(HubPayloads.Room5State.TYPE, HubPayloads.Room5State.CODEC);
+		PayloadTypeRegistry.playS2C().register(HubPayloads.Room5Blackjack.TYPE, HubPayloads.Room5Blackjack.CODEC);
+		PayloadTypeRegistry.playC2S().register(HubPayloads.Room5BlackjackAct.TYPE, HubPayloads.Room5BlackjackAct.CODEC);
 		ModSounds.init();
 		ModParticles.init();
 		ModItems.init();
@@ -58,6 +61,7 @@ public class VadimNaTrone implements ModInitializer {
 		ru.vadim.block.StudioBlocks.init();
 		ru.vadim.block.Room3Blocks.init();
 		ru.vadim.block.Room4Blocks.init();
+		ru.vadim.block.Room5Blocks.init();
 		ModEntities.init();
 		Hub.register();
 		ru.vadim.world.News.register();
@@ -71,6 +75,7 @@ public class VadimNaTrone implements ModInitializer {
 		ru.vadim.world.Room4Signal.register();
 		ru.vadim.world.Room4Operator.register();
 		ru.vadim.world.Room4Final.register();
+		ru.vadim.world.Room5.register();
 		HubCommands.register();
 		LOG.info("Вадим сел на трон. Хочешь сыграть в игру?");
 	}

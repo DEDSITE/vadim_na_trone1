@@ -218,4 +218,60 @@ public final class HubPayloads {
 				Room4FinalState::new);
 		@Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
 	}
+
+	/**
+	 * Комната 5 «Казино Вадима», сервер → клиент: баланс игрока, общий банк, цель, активный ивент Вадима,
+	 * секунды до следующего налога/ивента, флаг победы и срочный баннер.
+	 */
+	public record Room5State(int money, int bank, int goal, int eventId, int eventSec, int taxSec, boolean won, String banner) implements CustomPacketPayload {
+		public static final Type<Room5State> TYPE = new Type<>(VadimNaTrone.id("room5_state"));
+		public static final StreamCodec<RegistryFriendlyByteBuf, Room5State> CODEC = StreamCodec.of(
+				(buf, v) -> {
+					buf.writeVarInt(v.money);
+					buf.writeVarInt(v.bank);
+					buf.writeVarInt(v.goal);
+					buf.writeVarInt(v.eventId);
+					buf.writeVarInt(v.eventSec);
+					buf.writeVarInt(v.taxSec);
+					buf.writeBoolean(v.won);
+					buf.writeUtf(v.banner, 80);
+				},
+				buf -> new Room5State(buf.readVarInt(), buf.readVarInt(), buf.readVarInt(), buf.readVarInt(),
+						buf.readVarInt(), buf.readVarInt(), buf.readBoolean(), buf.readUtf(80))
+		);
+		@Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+	}
+
+	/** Комната 5: состояние стола Блэкджека (status: 0 выбор ставки, 1 ход игрока, 2 раунд завершён). */
+	public record Room5Blackjack(int table, int bet, int money, String playerCards, int playerScore,
+			String dealerCards, int dealerScore, int status, String message) implements CustomPacketPayload {
+		public static final Type<Room5Blackjack> TYPE = new Type<>(VadimNaTrone.id("room5_bj"));
+		public static final StreamCodec<RegistryFriendlyByteBuf, Room5Blackjack> CODEC = StreamCodec.of(
+				(buf, v) -> {
+					buf.writeVarInt(v.table);
+					buf.writeVarInt(v.bet);
+					buf.writeVarInt(v.money);
+					buf.writeUtf(v.playerCards, 64);
+					buf.writeVarInt(v.playerScore);
+					buf.writeUtf(v.dealerCards, 64);
+					buf.writeVarInt(v.dealerScore);
+					buf.writeVarInt(v.status);
+					buf.writeUtf(v.message, 80);
+				},
+				buf -> new Room5Blackjack(buf.readVarInt(), buf.readVarInt(), buf.readVarInt(), buf.readUtf(64),
+						buf.readVarInt(), buf.readUtf(64), buf.readVarInt(), buf.readVarInt(), buf.readUtf(80))
+		);
+		@Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+	}
+
+	/** Комната 5, клиент → сервер: действие за столом Блэкджека (0 ставка/раздать, 1 ещё, 2 хватит, 3 удвоить, 4 выйти). */
+	public record Room5BlackjackAct(int table, int action, int bet) implements CustomPacketPayload {
+		public static final Type<Room5BlackjackAct> TYPE = new Type<>(VadimNaTrone.id("room5_bj_act"));
+		public static final StreamCodec<RegistryFriendlyByteBuf, Room5BlackjackAct> CODEC = StreamCodec.composite(
+				ByteBufCodecs.VAR_INT, Room5BlackjackAct::table,
+				ByteBufCodecs.VAR_INT, Room5BlackjackAct::action,
+				ByteBufCodecs.VAR_INT, Room5BlackjackAct::bet,
+				Room5BlackjackAct::new);
+		@Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+	}
 }

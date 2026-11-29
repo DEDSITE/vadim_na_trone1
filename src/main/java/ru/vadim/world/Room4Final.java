@@ -839,10 +839,7 @@ public final class Room4Final {
 
 			for (ServerPlayer p : here) {
 				clearRoom4ItemsKeepKnife(p);
-				if (!p.isCreative()) p.setGameMode(GameType.ADVENTURE);
-				p.setHealth(p.getMaxHealth());
-				p.teleportTo(l, Room4.ROOM5_SPAWN.x, Room4.ROOM5_SPAWN.y, Room4.ROOM5_SPAWN.z, Set.of(), 180f, 0f, true);
-				p.fallDistance = 0;
+				Room5.enter(l, p);
 				if (ServerPlayNetworking.canSend(p, HubPayloads.ZavodFinal.TYPE)) {
 					ServerPlayNetworking.send(p, new HubPayloads.ZavodFinal(3, 0));
 				}
@@ -850,7 +847,7 @@ public final class Room4Final {
 					ServerPlayNetworking.send(p, new HubPayloads.Room4FinalState(0f, 0, 0, 0, false, false, ""));
 				}
 			}
-			l.playSound(null, Room4.ROOM5_SPAWN.x, Room4.ROOM5_SPAWN.y + 1.5, Room4.ROOM5_SPAWN.z, SoundEvents.IRON_DOOR_OPEN, SoundSource.BLOCKS, 1.0f, 0.85f);
+			l.playSound(null, Room5.SPAWN.x, Room5.SPAWN.y + 1.5, Room5.SPAWN.z, SoundEvents.IRON_DOOR_OPEN, SoundSource.BLOCKS, 1.0f, 0.85f);
 		}
 	}
 

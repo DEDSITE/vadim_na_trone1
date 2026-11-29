@@ -283,6 +283,45 @@ public final class HubCommands {
 					c.getSource().sendSuccess(() -> Component.literal(info), false);
 					return 1;
 				})))
+				.then(Commands.literal("room5").executes(c -> {
+					var p = c.getSource().getPlayerOrException();
+					var l = Places.rooms(c.getSource().getServer());
+					Rooms.ensure(l);
+					Room5.enter(l, p);
+					return 1;
+				}).then(Commands.literal("rebuild").executes(c -> {
+					Room5.build(Places.rooms(c.getSource().getServer()));
+					c.getSource().sendSuccess(() -> Component.literal("Комната 5 «Казино Вадима» перестроена заново"), true);
+					return 1;
+				})).then(Commands.literal("money").then(Commands.argument("amount", com.mojang.brigadier.arguments.IntegerArgumentType.integer(-50000, 50000)).executes(c -> {
+					var p = c.getSource().getPlayerOrException();
+					int amt = com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(c, "amount");
+					Room5.addMoney(c.getSource().getServer(), p.getUUID(), amt);
+					c.getSource().sendSuccess(() -> Component.literal("Баланс фишек: $" + Room5.money(c.getSource().getServer(), p.getUUID())), false);
+					return 1;
+				}))).then(Commands.literal("bank").then(Commands.argument("amount", com.mojang.brigadier.arguments.IntegerArgumentType.integer(-50000, 50000)).executes(c -> {
+					int amt = com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(c, "amount");
+					Room5.addBank(Places.rooms(c.getSource().getServer()), amt);
+					c.getSource().sendSuccess(() -> Component.literal("Банк Вадима: $" + Room5.bank(c.getSource().getServer()) + " / $" + Room5.GOAL), true);
+					return 1;
+				}))).then(Commands.literal("event").then(Commands.argument("id", com.mojang.brigadier.arguments.IntegerArgumentType.integer(1, 4)).executes(c -> {
+					int id = com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(c, "id");
+					Room5.triggerRandomEvent(Places.rooms(c.getSource().getServer()), id);
+					return 1;
+				}))).then(Commands.literal("duck").executes(c -> {
+					Room5Games.debugStartDuckRace(Places.rooms(c.getSource().getServer()));
+					return 1;
+				})).then(Commands.literal("win").executes(c -> {
+					Room5.debugWin(Places.rooms(c.getSource().getServer()));
+					return 1;
+				})).then(Commands.literal("reset").executes(c -> {
+					Room5.resetAll(Places.rooms(c.getSource().getServer()));
+					c.getSource().sendSuccess(() -> Component.literal("Комната 5 «Казино Вадима» сброшена"), true);
+					return 1;
+				})).then(Commands.literal("info").executes(c -> {
+					c.getSource().sendSuccess(() -> Component.literal(Room5.debug(c.getSource().getServer())), false);
+					return 1;
+				})))
 				.then(Commands.literal("menushot").executes(c -> {
 					var p = c.getSource().getPlayerOrException();
 					p.teleportTo(Places.hub(c.getSource().getServer()), 0.5, 64, -5.2, java.util.Set.of(), 0f, 4f, true);

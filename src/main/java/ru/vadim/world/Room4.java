@@ -335,7 +335,6 @@ public final class Room4 {
 		for (BlockPos v : lay.vents) l.setBlock(v, Room4Blocks.VENT.defaultBlockState(), Block.UPDATE_CLIENTS);
 		for (BlockPos p : lay.lamps) l.setBlock(p, Room4Blocks.LAMP.defaultBlockState().setValue(Room4Blocks.Lamp.LIT, !lay.broken.contains(p)), Block.UPDATE_CLIENTS);
 		buildLift(l);
-		buildRoom5Stub(l);
 		Room4Power.placeBoxes(l);
 		Room4Signal.place(l);
 		Room4Operator.place(l);

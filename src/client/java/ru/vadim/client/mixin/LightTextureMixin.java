@@ -17,6 +17,7 @@ public abstract class LightTextureMixin {
 		if (ClientZone.studio()) return 0.45f;   // студия: тёплый свет абажуров
 		if (ClientZone.room3()) return original;   // мини-мир: обычная яркость
 		if (ClientZone.room4()) return 0.1f;   // бэкрумс: светят только лампы, без них — темно
+		if (ClientZone.room5()) return 0.72f;  // казино: яркий богатый свет люстры и неона
 		if (ClientZone.rooms()) return 0.2f;   // на заводе чуть светлее: ночь, но дорогу видно
 		return ClientAtmo.active() ? 0.0f : original;
 	}
@@ -29,7 +30,7 @@ public abstract class LightTextureMixin {
 	@ModifyExpressionValue(method = "updateLightTexture",
 			at = @At(value = "INVOKE", target = "Ljava/lang/Math;max(FF)F"))
 	private float vadim$warmFlag(float brightness) {
-		if (ClientZone.hub() || ClientZone.studio()) return -1f - brightness;
+		if (ClientZone.hub() || ClientZone.studio() || ClientZone.room5()) return -1f - brightness;
 		return brightness;
 	}
 

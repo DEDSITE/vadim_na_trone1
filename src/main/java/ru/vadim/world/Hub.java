@@ -69,7 +69,8 @@ public final class Hub {
 		ServerLivingEntityEvents.ALLOW_DAMAGE.register((e, src, amt) -> (e.level().dimension() != Places.HUB && e.level().dimension() != Places.ZAVOD && e.level().dimension() != Places.ROOMS)
 				|| src.is(net.minecraft.tags.DamageTypeTags.BYPASSES_INVULNERABILITY)
 				|| (e.level().dimension() == Places.ROOMS && Room3.damageAllowed(e, src))
-				|| Room4Power.in(e));   // бэкрумс: улыбаки и разлучник бьют
+				|| Room4Power.in(e)   // бэкрумс: улыбаки и разлучник бьют
+				|| Room5.in(e));      // казино: кредит кровью, череп Вадима, колесо-шок
 		// старые таблички из сохранения подгружаются уже после старта сервера — убираем дубли при загрузке
 		net.fabricmc.fabric.api.event.lifecycle.v1.ServerEntityEvents.ENTITY_LOAD.register((e, level) -> {
 			if (level.dimension() == Places.ZAVOD) {
@@ -145,7 +146,7 @@ public final class Hub {
 		ServerLevel zavod = Places.zavod(server);
 		if (zavod != null) Zavod.ensure(zavod, false);
 		ServerLevel rooms = Places.rooms(server);
-		if (rooms != null) { Rooms.ensure(rooms); Room1.setup(rooms); Room2.setup(rooms); Room3.setup(rooms); }
+		if (rooms != null) { Rooms.ensure(rooms); Room1.setup(rooms); Room2.setup(rooms); Room3.setup(rooms); Room5.setup(rooms); }
 	}
 
 	public static void rebuildZavod(MinecraftServer server) {

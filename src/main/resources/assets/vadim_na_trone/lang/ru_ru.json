@@ -65,5 +65,13 @@
   "item.vadim_na_trone.room4_camera": "Камера оператора",
   "item.vadim_na_trone.room4_knife": "Нож — воспользуйся, когда придёт время",
   "entity.vadim_na_trone.skinwalker": "Разлучник",
-  "key.vadim_na_trone.cam_night": "Ночной режим камеры (Оператор)"
+  "key.vadim_na_trone.cam_night": "Ночной режим камеры (Оператор)",
+  "block.vadim_na_trone.casino_carpet": "Ковёр казино",
+  "block.vadim_na_trone.casino_carpet_alt": "Узорный ковёр казино",
+  "block.vadim_na_trone.casino_wall": "Обои казино",
+  "block.vadim_na_trone.casino_wall_trim": "Панель казино",
+  "block.vadim_na_trone.casino_neon_purple": "Фиолетовый неон",
+  "block.vadim_na_trone.casino_neon_gold": "Золотой неон",
+  "block.vadim_na_trone.casino_felt": "Сукно казино",
+  "item.vadim_na_trone.room5_chip": "Фишки Вадима (ПКМ по Банку / другу)"
 }

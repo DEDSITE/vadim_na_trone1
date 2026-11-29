@@ -30,7 +30,7 @@ import java.util.Set;
  * комната 3 «Мини-мир» (Room3.build) и заглушка комнаты 4. Сюда попадают после газа на заводе (ZavodFinal) и при перезаходе после него.
  */
 public final class Rooms {
-	public static final int VERSION = 18;   // 18: бэкрумс — лифт целиком замаскирован обоями (виден Оператору в ночном режиме)
+	public static final int VERSION = 19;   // 19: комната 5 «Казино Вадима» 45×45 + заглушка комнаты 6
 	public static final String TAG = "vadim_rooms";
 
 	private Rooms() {}
@@ -134,6 +134,8 @@ public final class Rooms {
 		Room3.build(l);
 		// комната 4 «Бэкрумс» — лабиринт Level 0
 		Room4.build(l);
+		// комната 5 «Казино Вадима» (45×45) и заглушка комнаты 6
+		Room5.build(l);
 		// лампы дневного света на потолке: одна моргает, одна почти мёртвая, одна в кладовке (Room1.lampsTick)
 		for (BlockPos t : Room1.TUBES) l.setBlock(t, ru.vadim.block.ZavodBlocks.TUBE.defaultBlockState()
 				.setValue(ru.vadim.block.ZavodBlocks.Deco.FACING, Direction.EAST).setValue(ru.vadim.block.ZavodBlocks.Tube.LIT, true), Block.UPDATE_CLIENTS);
@@ -173,8 +175,7 @@ public final class Rooms {
 		if (p.isPassenger()) p.stopRiding();
 		var server = p.level().getServer();
 		if (Room4Final.won(server)) {
-			p.teleportTo(l, Room4.ROOM5_SPAWN.x, Room4.ROOM5_SPAWN.y, Room4.ROOM5_SPAWN.z, Set.of(), 180f, 0f, true);
-			p.fallDistance = 0;
+			Room5.enter(l, p);
 			return;
 		}
 		if (Room3.won(server)) { Room4.place(l, p); return; }   // комната 3 пройдена — в бэкрумс, в свой сектор

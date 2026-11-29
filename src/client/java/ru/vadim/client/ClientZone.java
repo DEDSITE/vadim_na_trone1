@@ -34,6 +34,12 @@ public final class ClientZone {
 		return rooms() && mc.player != null && ru.vadim.world.Room4.inRoom4(mc.player.getX(), mc.player.getZ());
 	}
 
+	/** Комната 5 «Казино Вадима» (роскошный зал 45×45, x 400..444). */
+	public static boolean room5() {
+		var mc = net.minecraft.client.Minecraft.getInstance();
+		return rooms() && mc.player != null && ru.vadim.world.Room5.inRoom5(mc.player.getX(), mc.player.getZ());
+	}
+
 	/** Студия (комната 2): в измерении комнат и внутри зала студии. */
 	public static boolean studio() {
 		var mc = net.minecraft.client.Minecraft.getInstance();
