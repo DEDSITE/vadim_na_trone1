@@ -195,19 +195,17 @@ public final class Room4Final {
 		if (activeSw != null && activeSw.isRemoved()) activeSw = null;
 		// Если Разлучник уже есть на карте — оставляем на ЕГО ЖЕ МЕСТЕ и сразу переводим в агрессивную охоту!
 		if (activeSw == null) {
-			spawnRoamingSkinwalker(l, living);
-			if (activeSw == null) {
-				// Фоллбэк: если тесно, спавним в радиусе 18–34 бл. от первого живого
-				Vec3 sp = findSpotNear(l, living.get(0).position(), 18.0, 34.0);
-				if (sp != null) {
-					SkinwalkerEntity sw = ModEntities.SKINWALKER.create(l, EntitySpawnReason.TRIGGERED);
-					if (sw != null) {
-						sw.setPos(sp.x, sp.y, sp.z);
-						sw.setMimicUuid(living.get(l.getRandom().nextInt(living.size())).getUUID());
-						activeSw = sw;
-						l.addFreshEntity(sw);
-					}
+			Vec3 sp = findSpotNear(l, living.get(0).position(), 24.0, 46.0);
+			if (sp != null) {
+				SkinwalkerEntity sw = ModEntities.SKINWALKER.create(l, EntitySpawnReason.TRIGGERED);
+				if (sw != null) {
+					sw.setPos(sp.x, sp.y, sp.z);
+					sw.setMimicUuid(living.get(l.getRandom().nextInt(living.size())).getUUID());
+					activeSw = sw;
+					l.addFreshEntity(sw);
 				}
+			} else {
+				spawnRoamingSkinwalker(l, living);
 			}
 		}
 		if (activeSw != null) {
@@ -391,6 +389,7 @@ public final class Room4Final {
 		MinecraftServer server = l.getServer();
 		if (activeSw != null && !activeSw.isRemoved()) activeSw.discard();
 		activeSw = null;
+		nextSwSpawn = 0L; // после полного вайпа сразу спавнится в центре лабиринта, далеко от спавнов игроков!
 		SkinwalkerEntity.stopChaseSounds(l);
 		pairTicks.clear();
 		deadPlayers.clear();
@@ -587,26 +586,35 @@ public final class Room4Final {
 		return a.compareTo(b) < 0 ? a + ":" + b : b + ":" + a;
 	}
 
+	/** Разлучник ВСЕГДА спавнится в центре лабиринта (рядом с залом лифта, далеко от стартов игроков) и оттуда уходит в случайную сторону! */
 	private static void spawnRoamingSkinwalker(ServerLevel l, List<ServerPlayer> living) {
 		Random r = new Random();
-		for (int tries = 0; tries < 30; tries++) {
-			int ci = 1 + r.nextInt(Room4.N - 2), cj = 1 + r.nextInt(Room4.N - 2);
-			if (Room4.inside(ci, cj, Room4.MID0, Room4.MID1, Room4.MID0, Room4.MID1)) continue;
-			Vec3 at = new Vec3(Room4.X0 + ci * Room4.CELL + 5.5, Room4.FLOOR + 1, Room4.Z0 + cj * Room4.CELL + 5.5);
-			double minD2 = Double.MAX_VALUE;
-			for (ServerPlayer p : living) minD2 = Math.min(minD2, p.distanceToSqr(at));
-			if (minD2 < 24.0 * 24.0 || minD2 > 60.0 * 60.0) continue;
-			if (!l.getBlockState(BlockPos.containing(at)).isAir()) continue;
-
-			SkinwalkerEntity sw = ModEntities.SKINWALKER.create(l, EntitySpawnReason.TRIGGERED);
-			if (sw == null) return;
-			sw.setPos(at.x, at.y, at.z);
-			sw.setMimicUuid(living.get(r.nextInt(living.size())).getUUID());
-			activeSw = sw;   // ДО addFreshEntity: иначе ENTITY_LOAD сразу удалит нового скинволкера!
-			l.addFreshEntity(sw);
+		double[][] centerSpots = {
+				{Room4.LIFT.x, Room4.LIFT.z - 7.5},
+				{Room4.LIFT.x, Room4.LIFT.z + 7.5},
+				{Room4.LIFT.x - 7.5, Room4.LIFT.z},
+				{Room4.LIFT.x + 7.5, Room4.LIFT.z}
+		};
+		int startIdx = r.nextInt(centerSpots.length);
+		Vec3 at = null;
+		for (int k = 0; k < centerSpots.length; k++) {
+			double[] sp = centerSpots[(startIdx + k) % centerSpots.length];
+			BlockPos bp = BlockPos.containing(sp[0], Room4.FLOOR + 1, sp[1]);
+			if (l.getBlockState(bp).isAir() && l.getBlockState(bp.above()).isAir()) {
+				at = new Vec3(sp[0], Room4.FLOOR + 1, sp[1]);
+				break;
+			}
+		}
+		if (at == null) {
+			nextSwSpawn = l.getServer().getTickCount() + 100;
 			return;
 		}
-		nextSwSpawn = l.getServer().getTickCount() + 100;
+		SkinwalkerEntity sw = ModEntities.SKINWALKER.create(l, EntitySpawnReason.TRIGGERED);
+		if (sw == null) return;
+		sw.setPos(at.x, at.y, at.z);
+		sw.setMimicUuid(living.get(r.nextInt(living.size())).getUUID());
+		activeSw = sw;   // ДО addFreshEntity: иначе ENTITY_LOAD сразу удалит нового скинволкера!
+		l.addFreshEntity(sw);
 	}
 
 	/** Основной триггер Разлучника (10 с рядом): удаляет старого и чисто спавнит нового рядом (без телепорта сквозь стены!). */
@@ -822,6 +830,7 @@ public final class Room4Final {
 	public static void resetAll(ServerLevel l) {
 		if (activeSw != null && !activeSw.isRemoved()) activeSw.discard();
 		activeSw = null;
+		nextSwSpawn = 0L; // после полного вайпа сразу спавнится в центре лабиринта, далеко от спавнов игроков!
 		SkinwalkerEntity.stopChaseSounds(l);
 		Room4.restoreAllLamps(l);
 		pairTicks.clear();

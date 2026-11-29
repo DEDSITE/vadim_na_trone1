@@ -163,8 +163,10 @@ public class SkinwalkerEntity extends PathfinderMob {
 			vanish(l);
 			return;
 		}
+		// В неактивной фазе (P_DISGUISE) Разлучник может стартовать из центра и спокойно выйти в лабиринт;
+		// в обычной (не паник) погоне безопасная зона выхода остаётся закрытой для него.
 		boolean outOfZone = !Room4.inRoom4(getX(), getZ())
-				|| (!panicHunt && Room4Final.inSafeExit(getX(), getZ()));
+				|| (!panicHunt && phase() >= P_TRANSFORM && Room4Final.inSafeExit(getX(), getZ()));
 		if (!debugSpawned && outOfZone) {
 			vanish(l);
 			return;
@@ -244,14 +246,16 @@ public class SkinwalkerEntity extends PathfinderMob {
 		double roamSpeed = sprinting ? 1.27 : 0.98; // ~5.61 бл/с (спринт Стива) / ~4.32 бл/с (шаг Стива)
 
 		if (roamGoal != null) {
-			Vec3 wp = Room4.nextStepTowards(l, position(), roamGoal, !debugSpawned);
+			// Если Разлучник ещё выходит из центрального зала (место спавна) — разрешаем BFS вывести его оттуда!
+			boolean avoidExit = !debugSpawned && !Room4Final.inSafeExit(getX(), getZ());
+			Vec3 wp = Room4.nextStepTowards(l, position(), roamGoal, avoidExit);
 			boolean cleanDirect = clearFootPath(l, wp);
 			if (cleanDirect) {
 				getLookControl().setLookAt(wp.x, getEyeY(), wp.z, 35f, 35f);
 			}
 			moveSmoothlyTo(wp, roamSpeed, cleanDirect);
 
-			// Анти-застревание в маскировке: не трётся об стены, а ровно уходит в центр комнаты/проёма
+			// Анти-застревание в маскировке: не трётся об стены, а ровно уходит от стены
 			if (tickCount % 10 == 0) {
 				if (stuckCheckPos != null && position().distanceToSqr(stuckCheckPos) < 0.35 * 0.35) {
 					stuckTicks++;
@@ -275,7 +279,10 @@ public class SkinwalkerEntity extends PathfinderMob {
 	private Vec3 pickRoamCell() {
 		for (int t = 0; t < 16; t++) {
 			int ci = 1 + random.nextInt(Room4.N - 2), cj = 1 + random.nextInt(Room4.N - 2);
-			double x = Room4.X0 + ci * Room4.CELL + 5.5, z = Room4.Z0 + cj * Room4.CELL + 5.5;
+			// Случайная точка внутри комнаты с отступом 2.5 бл. от стен — ходит естественно, не как робот по линейке и не обтирает стены
+			double ox = 2.8 + random.nextDouble() * 4.4;
+			double oz = 2.8 + random.nextDouble() * 4.4;
+			double x = Room4.X0 + ci * Room4.CELL + ox, z = Room4.Z0 + cj * Room4.CELL + oz;
 			if (Room4Final.inSafeExit(x, z)) continue;
 			return new Vec3(x, Room4.FLOOR + 1, z);
 		}
@@ -355,7 +362,7 @@ public class SkinwalkerEntity extends PathfinderMob {
 
 		boolean sees = hasLineOfSight(target);
 		double dist2 = distanceToSqr(target);
-		double chaseSpeed = 1.47; // ~6.5 бл/с: быстрее обычного спринта (5.61), но убежать спринт-прыжком (7.13) реально!
+		double chaseSpeed = 1.335; // ~5.9 бл/с: чуть быстрее обычного спринта (5.61), уверенно отрываться спринт-прыжком (7.13)!
 		boolean avoidExit = !debugSpawned && !panicHunt;
 
 		Vec3 dest;

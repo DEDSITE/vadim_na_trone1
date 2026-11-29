@@ -497,11 +497,9 @@ public final class Room4Power {
 	private static boolean darkForSmiler(ServerLevel l, ServerPlayer p) {
 		if (Room4Final.inLiftCabin(p.getX(), p.getZ())) return false;
 		BlockPos eye = BlockPos.containing(p.getEyePosition());
-		if (Room4Final.isEscapePanic(l.getServer())) {
-			return l.getBrightness(LightLayer.BLOCK, eye) <= 6 || Room4.isPanicCellDark(p.getX(), p.getZ());
-		}
-		for (int s = 0; s < 3; s++) if (p.distanceToSqr(Room4.spawn(s)) < 5.5 * 5.5) return false;
 		if (l.getBrightness(LightLayer.BLOCK, eye) > 4) return false;
+		if (Room4Final.isEscapePanic(l.getServer())) return true;
+		for (int s = 0; s < 3; s++) if (p.distanceToSqr(Room4.spawn(s)) < 5.5 * 5.5) return false;
 		int s = sectorOf(p);
 		return Room4.smilerZone(l, p.getX(), p.getZ()) || blackedOut(l.getServer(), s);
 	}
@@ -515,8 +513,8 @@ public final class Room4Power {
 			SmilerPack pack = smilers.computeIfAbsent(p.getUUID(), u -> new SmilerPack());
 			boolean inDark = darkForSmiler(l, p);
 			if (!inDark) {
-				if (panic && !pack.list.isEmpty() && !Room4Final.inLiftCabin(p.getX(), p.getZ()) && ++pack.lightGrace < 14) {
-					// Во время паники краткое мигание лампы на 0.5 с не сбрасывает улыбак мгновенно
+				if (panic && !pack.list.isEmpty() && !Room4Final.inLiftCabin(p.getX(), p.getZ()) && ++pack.lightGrace < 6) {
+					// Краткая вспышка моргающей лампы на 0.3 с не сбрасывает улыбаку мгновенно
 				} else {
 					pack.darkTicks = 0;
 					pack.lightGrace = 0;
@@ -529,9 +527,9 @@ public final class Room4Power {
 				pack.darkTicks++;
 			}
 			if (pack.respawnCd > 0) pack.respawnCd--;
-			// Группа из 1–3 Улыбак с разных сторон (в панике лифта лезут быстрее — с 0.6 с темноты!)
+			// В паник-режиме улыбак заметно меньше: по 1 (и максимум 2, если долго стоять в темноте), чтобы не душили толпой!
 			int want = panic
-					? (pack.darkTicks >= 55 ? 3 : pack.darkTicks >= 30 ? 2 : pack.darkTicks >= 12 ? 1 : 0)
+					? (pack.darkTicks >= 110 ? 2 : pack.darkTicks >= 35 ? 1 : 0)
 					: (pack.darkTicks >= 85 ? 3 : pack.darkTicks >= 50 ? 2 : pack.darkTicks >= 22 ? 1 : 0);
 			if (pack.respawnCd == 0) {
 				while (pack.list.size() < want) {
@@ -570,13 +568,13 @@ public final class Room4Power {
 								SoundSource.MASTER, p.getX(), p.getEyeY(), p.getZ(), 1f, 1.1f, l.getRandom().nextLong()));
 					}
 					p.hurtServer(l, l.damageSources().magic(), 5.0f);   // 2.5 сердца (ровно 4 удара = смерть!)
-					// После удара эта улыбака рассыпается, а новая появится чуть позже из темноты
+					// После удара эта улыбака рассыпается, а новая появится после паузы
 					l.sendParticles(new DustParticleOptions(0xF3EEDC, 1.5f), sm.pos.x, sm.pos.y - 0.2, sm.pos.z, 18, 0.4, 0.4, 0.4, 0.0);
 					l.sendParticles(ParticleTypes.WHITE_ASH, sm.pos.x, sm.pos.y - 0.2, sm.pos.z, 10, 0.35, 0.35, 0.35, 0.0);
 					live.remove(sm.d);
 					sm.d.discard();
 					it.remove();
-					pack.respawnCd = panic ? 26 : 36;
+					pack.respawnCd = panic ? 65 : 36;
 				}
 			}
 		}
