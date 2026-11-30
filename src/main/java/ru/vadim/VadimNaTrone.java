@@ -57,6 +57,11 @@ public class VadimNaTrone implements ModInitializer {
 		PayloadTypeRegistry.playC2S().register(HubPayloads.Room5CrashAct.TYPE, HubPayloads.Room5CrashAct.CODEC);
 		PayloadTypeRegistry.playS2C().register(HubPayloads.Room6State.TYPE, HubPayloads.Room6State.CODEC);
 		PayloadTypeRegistry.playC2S().register(HubPayloads.Room6Act.TYPE, HubPayloads.Room6Act.CODEC);
+		PayloadTypeRegistry.playS2C().register(HubPayloads.Room6BattleState.TYPE, HubPayloads.Room6BattleState.CODEC);
+		PayloadTypeRegistry.playC2S().register(HubPayloads.Room6JudgeReady.TYPE, HubPayloads.Room6JudgeReady.CODEC);
+		PayloadTypeRegistry.playC2S().register(HubPayloads.Room6AudioChunk.TYPE, HubPayloads.Room6AudioChunk.CODEC);
+		PayloadTypeRegistry.playS2C().register(HubPayloads.Room6JudgeRelay.TYPE, HubPayloads.Room6JudgeRelay.CODEC);
+		PayloadTypeRegistry.playC2S().register(HubPayloads.Room6JudgeVerdict.TYPE, HubPayloads.Room6JudgeVerdict.CODEC);
 		ModSounds.init();
 		ModParticles.init();
 		ModItems.init();
@@ -83,6 +88,7 @@ public class VadimNaTrone implements ModInitializer {
 		ru.vadim.world.Room5Mine.register();
 		ru.vadim.world.Room5Crash.register();
 		ru.vadim.world.Room6.register();
+		ru.vadim.world.Room6Battle.register();
 		HubCommands.register();
 		LOG.info("Вадим сел на трон. Хочешь сыграть в игру?");
 	}

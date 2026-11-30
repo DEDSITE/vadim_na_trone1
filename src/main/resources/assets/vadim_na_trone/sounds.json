@@ -655,5 +655,7 @@
   "room4_voice_6": { "sounds": [{ "name": "vadim_na_trone:room4/voice_6", "stream": true }] },
   "room4_voice_7": { "sounds": [{ "name": "vadim_na_trone:room4/voice_7", "stream": true }] },
   "room4_voice_8": { "sounds": [{ "name": "vadim_na_trone:room4/voice_8", "stream": true }] },
-  "room4_voice_9": { "sounds": [{ "name": "vadim_na_trone:room4/voice_9", "stream": true }] }
+  "room4_voice_9": { "sounds": [{ "name": "vadim_na_trone:room4/voice_9", "stream": true }] },
+  "room6_drumroll": { "sounds": [{ "name": "vadim_na_trone:room6_drumroll" }] },
+  "room6_boom": { "sounds": [{ "name": "vadim_na_trone:room6_boom" }] }
 }

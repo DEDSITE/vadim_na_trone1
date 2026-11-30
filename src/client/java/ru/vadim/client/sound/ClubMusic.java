@@ -53,7 +53,7 @@ public final class ClubMusic {
 	public static void tick(Minecraft mc) {
 		boolean want = ClientZone.room6() && mc.player != null && mc.level != null
 				&& !mc.isPaused()
-				&& Room6Client.phase() < Room6.PHASE_BETRAYAL;
+				&& Room6Client.phase() == Room6.PHASE_IDLE;
 
 		if (!want) {
 			fade = Math.max(0f, fade - 0.06f);

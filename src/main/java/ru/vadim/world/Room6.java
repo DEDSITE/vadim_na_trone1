@@ -178,15 +178,39 @@ public final class Room6 {
 	// ======================================================================= управление фазами и финалом
 
 	public static void startBattlePreview(ServerLevel l) {
+		Room6Battle.startMatch(l);
+	}
+
+	static void setBattlePhase(ServerLevel l) {
 		phase = PHASE_BATTLE;
 		phaseTick = 0;
 		applyStageVisuals(l);
-		soundAll(l, SoundEvents.NOTE_BLOCK_BASEDRUM.value(), 0.7f);
-		notifyAll(l, "РАУНД 1 · 100 BPM · ПОГНАЛИ! (ПКМ ещё раз или /vadim room6 win -> Финал)");
+		syncAll(l);
+	}
+
+	static void returnToIdleAfterDefeat(ServerLevel l) {
+		phase = PHASE_IDLE;
+		phaseTick = 0;
+		applyStageVisuals(l);
+		notifyAll(l, "Баттл сброшен — жмите ПКМ по микрофону для реванша!");
+		syncAll(l);
+	}
+
+	static void setBossAndCrowd(int bossPose, int crowdMood) {
+		if (spawned == null) return;
+		if (spawned.vadim != null && !spawned.vadim.isRemoved()) spawned.vadim.setBossPose(bossPose);
+		for (CrowdMemberEntity cm : spawned.crowd) {
+			if (cm != null && !cm.isRemoved()) cm.setMood(crowdMood);
+		}
+	}
+
+	static void soundAllPublic(ServerLevel l, SoundEvent ev, float pitch) {
+		soundAll(l, ev, pitch);
 	}
 
 	/** Вадим повержен! Активируем дверь «ВЫЙДЕТ ТОЛЬКО ОДИН» и скрытый нож из Комнаты 4. */
 	public static void triggerVictoryAndBetrayal(ServerLevel l) {
+		Room6Battle.stop(l);
 		phase = PHASE_BETRAYAL;
 		phaseTick = 0;
 		finalDoorOpen = false;
@@ -263,6 +287,7 @@ public final class Room6 {
 	}
 
 	public static void resetAll(ServerLevel l) {
+		Room6Battle.stop(l);
 		phase = PHASE_IDLE;
 		phaseTick = 0;
 		finalDoorOpen = false;
@@ -426,9 +451,10 @@ public final class Room6 {
 			ServerLevel sl = (ServerLevel) level;
 			if (isStart) {
 				if (phase == PHASE_IDLE) {
-					startBattlePreview(sl);
+					Room6Battle.startMatch(sl);
 				} else if (phase == PHASE_BATTLE) {
-					triggerVictoryAndBetrayal(sl);
+					sp.displayClientMessage(Component.literal("Баттл уже идёт! Первый до 3 баллов побеждает.")
+							.withStyle(ChatFormatting.AQUA), true);
 				} else {
 					sp.displayClientMessage(Component.literal("Вадим уже повержен! Смотри на дверь «ВЫЙДЕТ ТОЛЬКО ОДИН» справа.")
 							.withStyle(ChatFormatting.RED), true);
@@ -515,10 +541,13 @@ public final class Room6 {
 
 		phaseTick++;
 
-		// Атмосферный дым и вспышки на сцене в BATTLE
-		if (phase == PHASE_BATTLE && now % 12 == 0) {
-			l.sendParticles(ParticleTypes.CAMPFIRE_COSY_SMOKE, Room6Arena.CX - 5.5, Room6Arena.FLOOR + 2.2, Room6Arena.Z0 + 7.5, 2, 0.3, 0.1, 0.3, 0.02);
-			l.sendParticles(ParticleTypes.CAMPFIRE_COSY_SMOKE, Room6Arena.CX + 6.5, Room6Arena.FLOOR + 2.2, Room6Arena.Z0 + 7.5, 2, 0.3, 0.1, 0.3, 0.02);
+		// Атмосферный дым и тик баттла в BATTLE
+		if (phase == PHASE_BATTLE) {
+			Room6Battle.tick(l);
+			if (now % 12 == 0) {
+				l.sendParticles(ParticleTypes.CAMPFIRE_COSY_SMOKE, Room6Arena.CX - 5.5, Room6Arena.FLOOR + 2.2, Room6Arena.Z0 + 7.5, 2, 0.3, 0.1, 0.3, 0.02);
+				l.sendParticles(ParticleTypes.CAMPFIRE_COSY_SMOKE, Room6Arena.CX + 6.5, Room6Arena.FLOOR + 2.2, Room6Arena.Z0 + 7.5, 2, 0.3, 0.1, 0.3, 0.02);
+			}
 		}
 
 		// Фаза предательства: следим, когда остался 1 живой и когда он заходит в Комнату-Пресс!
@@ -646,7 +675,8 @@ public final class Room6 {
 		ServerLevel l = Places.rooms(server);
 		int alive = l != null ? alivePlayers(l).size() : 0;
 		return "Room6: phase=" + phase + " tick=" + phaseTick + " alive=" + alive
-				+ " doorOpen=" + finalDoorOpen + " traitor=" + (traitorName.isEmpty() ? "-" : traitorName);
+				+ " doorOpen=" + finalDoorOpen + " traitor=" + (traitorName.isEmpty() ? "-" : traitorName)
+				+ " | " + Room6Battle.debug(server);
 	}
 
 	static final class R6State extends SavedData {

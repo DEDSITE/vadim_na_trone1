@@ -346,4 +346,120 @@ public final class HubPayloads {
 				ByteBufCodecs.VAR_INT, Room6Act::action, Room6Act::new);
 		@Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
 	}
+
+	/** Комната 6 (9в): синхронизация рэп-баттла 3 MC vs Вадим до 3 баллов + вердикт ИИ-судьи. */
+	public record Room6BattleState(int subPhase, int roundNum, int teamPts, int vadimPts,
+			int subTick, int subDuration, int turnIndex, String activeMcName, boolean yourTurn,
+			String rosterText, String rhymesText, String vadimLine,
+			int verdictWinner, String verdictMvp, String verdictWorst, String verdictComment,
+			boolean judgeOnline) implements CustomPacketPayload {
+		public static final Type<Room6BattleState> TYPE = new Type<>(VadimNaTrone.id("room6_battle"));
+		public static final StreamCodec<RegistryFriendlyByteBuf, Room6BattleState> CODEC = StreamCodec.of(
+				(buf, v) -> {
+					buf.writeVarInt(v.subPhase);
+					buf.writeVarInt(v.roundNum);
+					buf.writeVarInt(v.teamPts);
+					buf.writeVarInt(v.vadimPts);
+					buf.writeVarInt(v.subTick);
+					buf.writeVarInt(v.subDuration);
+					buf.writeVarInt(v.turnIndex);
+					buf.writeUtf(v.activeMcName, 48);
+					buf.writeBoolean(v.yourTurn);
+					buf.writeUtf(v.rosterText, 192);
+					buf.writeUtf(v.rhymesText, 128);
+					buf.writeUtf(v.vadimLine, 160);
+					buf.writeVarInt(v.verdictWinner);
+					buf.writeUtf(v.verdictMvp, 48);
+					buf.writeUtf(v.verdictWorst, 48);
+					buf.writeUtf(v.verdictComment, 320);
+					buf.writeBoolean(v.judgeOnline);
+				},
+				buf -> new Room6BattleState(
+						buf.readVarInt(), buf.readVarInt(), buf.readVarInt(), buf.readVarInt(),
+						buf.readVarInt(), buf.readVarInt(), buf.readVarInt(), buf.readUtf(48), buf.readBoolean(),
+						buf.readUtf(192), buf.readUtf(128), buf.readUtf(160),
+						buf.readVarInt(), buf.readUtf(48), buf.readUtf(48), buf.readUtf(320), buf.readBoolean())
+		);
+		@Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+	}
+
+	/** Комната 6 (9в), клиент → сервер: клиент сообщает, настроен ли у него ключ ИИ-судьи. */
+	public record Room6JudgeReady(boolean ready, String provider) implements CustomPacketPayload {
+		public static final Type<Room6JudgeReady> TYPE = new Type<>(VadimNaTrone.id("room6_judge_ready"));
+		public static final StreamCodec<RegistryFriendlyByteBuf, Room6JudgeReady> CODEC = StreamCodec.composite(
+				ByteBufCodecs.BOOL, Room6JudgeReady::ready,
+				ByteBufCodecs.stringUtf8(32), Room6JudgeReady::provider,
+				Room6JudgeReady::new);
+		@Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+	}
+
+	/** Комната 6 (9в), клиент → сервер: чанк записи голоса MC (16 kHz IMA-ADPCM, до 16 КБ). */
+	public record Room6AudioChunk(int roundNum, int turnIndex, int chunkIdx, int totalChunks,
+			float speechRatio, float rhythmScore, byte[] data) implements CustomPacketPayload {
+		public static final Type<Room6AudioChunk> TYPE = new Type<>(VadimNaTrone.id("room6_audio_chunk"));
+		public static final StreamCodec<RegistryFriendlyByteBuf, Room6AudioChunk> CODEC = StreamCodec.of(
+				(buf, v) -> {
+					buf.writeVarInt(v.roundNum);
+					buf.writeVarInt(v.turnIndex);
+					buf.writeVarInt(v.chunkIdx);
+					buf.writeVarInt(v.totalChunks);
+					buf.writeFloat(v.speechRatio);
+					buf.writeFloat(v.rhythmScore);
+					buf.writeByteArray(v.data);
+				},
+				buf -> new Room6AudioChunk(buf.readVarInt(), buf.readVarInt(), buf.readVarInt(), buf.readVarInt(),
+						buf.readFloat(), buf.readFloat(), buf.readByteArray(20480))
+		);
+		@Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+	}
+
+	/** Комната 6 (9в), сервер → клиент-судья: пересылка чанка аудио каждого MC клиенту с ключом! */
+	public record Room6JudgeRelay(int roundNum, int playerIdx, int totalPlayers, String playerName,
+			String rhymes, String vadimVerse, float speechRatio, float rhythmScore,
+			int chunkIdx, int totalChunks, byte[] data) implements CustomPacketPayload {
+		public static final Type<Room6JudgeRelay> TYPE = new Type<>(VadimNaTrone.id("room6_judge_relay"));
+		public static final StreamCodec<RegistryFriendlyByteBuf, Room6JudgeRelay> CODEC = StreamCodec.of(
+				(buf, v) -> {
+					buf.writeVarInt(v.roundNum);
+					buf.writeVarInt(v.playerIdx);
+					buf.writeVarInt(v.totalPlayers);
+					buf.writeUtf(v.playerName, 48);
+					buf.writeUtf(v.rhymes, 128);
+					buf.writeUtf(v.vadimVerse, 384);
+					buf.writeFloat(v.speechRatio);
+					buf.writeFloat(v.rhythmScore);
+					buf.writeVarInt(v.chunkIdx);
+					buf.writeVarInt(v.totalChunks);
+					buf.writeByteArray(v.data);
+				},
+				buf -> new Room6JudgeRelay(buf.readVarInt(), buf.readVarInt(), buf.readVarInt(),
+						buf.readUtf(48), buf.readUtf(128), buf.readUtf(384),
+						buf.readFloat(), buf.readFloat(), buf.readVarInt(), buf.readVarInt(), buf.readByteArray(20480))
+		);
+		@Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+	}
+
+	/** Комната 6 (9в), клиент-судья → сервер: готовый вердикт ИИ-судьи по раунду. */
+	public record Room6JudgeVerdict(int roundNum, boolean ok, boolean teamWon, int teamScore, int vadimScore,
+			String mvpName, String worstName, String comment, String roast, String error) implements CustomPacketPayload {
+		public static final Type<Room6JudgeVerdict> TYPE = new Type<>(VadimNaTrone.id("room6_judge_verdict"));
+		public static final StreamCodec<RegistryFriendlyByteBuf, Room6JudgeVerdict> CODEC = StreamCodec.of(
+				(buf, v) -> {
+					buf.writeVarInt(v.roundNum);
+					buf.writeBoolean(v.ok);
+					buf.writeBoolean(v.teamWon);
+					buf.writeVarInt(v.teamScore);
+					buf.writeVarInt(v.vadimScore);
+					buf.writeUtf(v.mvpName, 48);
+					buf.writeUtf(v.worstName, 48);
+					buf.writeUtf(v.comment, 260);
+					buf.writeUtf(v.roast, 260);
+					buf.writeUtf(v.error, 128);
+				},
+				buf -> new Room6JudgeVerdict(buf.readVarInt(), buf.readBoolean(), buf.readBoolean(),
+						buf.readVarInt(), buf.readVarInt(), buf.readUtf(48), buf.readUtf(48),
+						buf.readUtf(260), buf.readUtf(260), buf.readUtf(128))
+		);
+		@Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+	}
 }

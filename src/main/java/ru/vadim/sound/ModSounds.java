@@ -99,6 +99,9 @@ public final class ModSounds {
 	static {
 		for (int i = 0; i < 10; i++) ROOM4_VOICE[i] = register("room4_voice_" + i);
 	}
+	/** Комната 6 «Клуб ТРОН»: барабанная дробь и бум вердикта судьи (из референса). */
+	public static final SoundEvent ROOM6_DRUMROLL = register("room6_drumroll");
+	public static final SoundEvent ROOM6_BOOM = register("room6_boom");
 
 	private ModSounds() {}
 
