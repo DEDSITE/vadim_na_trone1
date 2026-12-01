@@ -58,6 +58,7 @@ public class VadimNaTrone implements ModInitializer {
 		PayloadTypeRegistry.playS2C().register(HubPayloads.Room6State.TYPE, HubPayloads.Room6State.CODEC);
 		PayloadTypeRegistry.playC2S().register(HubPayloads.Room6Act.TYPE, HubPayloads.Room6Act.CODEC);
 		PayloadTypeRegistry.playS2C().register(HubPayloads.Room6BattleState.TYPE, HubPayloads.Room6BattleState.CODEC);
+		PayloadTypeRegistry.playC2S().register(HubPayloads.Room6LineGrade.TYPE, HubPayloads.Room6LineGrade.CODEC);
 		PayloadTypeRegistry.playC2S().register(HubPayloads.Room6JudgeReady.TYPE, HubPayloads.Room6JudgeReady.CODEC);
 		PayloadTypeRegistry.playC2S().register(HubPayloads.Room6AudioChunk.TYPE, HubPayloads.Room6AudioChunk.CODEC);
 		PayloadTypeRegistry.playS2C().register(HubPayloads.Room6JudgeRelay.TYPE, HubPayloads.Room6JudgeRelay.CODEC);

@@ -293,17 +293,25 @@ public final class Room6Lights {
 				else be.setColor(1.00f, 0.72f, 0.18f);
 				be.aimAt(new Vec3(tx, Room6Arena.FLOOR + 1.4, tz), false);
 			} else if (inner) {
-				// 2 центральных ринговых периодически бьют в диско-шар или качаются по центру!
-				float cycle = Mth.sin(t * 0.35f);
-				be.setColor(0.72f, 0.20f, 1.00f);
-				if (cycle > 0.35f) {
-					be.aimAt(MIRROR_BALL, false);
+				// Если игрок уже встал к микрофону до начала баттла — подсвечиваем его ярким циановым лучом!
+				if (activeMcId != null) {
+					setTrack(be, activeMcId);
+					be.setTrackOffset(0f, 1.0f, 0f);
+					be.setColor(0.24f, 0.94f, 0.65f);
+					be.setBrightness(0.92f);
 				} else {
-					float dir = (i == 5) ? 1f : -1f;
-					be.aimAt(new Vec3(
-							Room6Arena.CX + 0.5 + Mth.sin(t * 0.85f * dir) * 6.0,
-							Room6Arena.FLOOR + 1.2,
-							Room6Arena.CZ + 2.5 + Mth.cos(t * 0.65f) * 4.5), false);
+					// 2 центральных ринговых периодически бьют в диско-шар или качаются по центру!
+					float cycle = Mth.sin(t * 0.35f);
+					be.setColor(0.72f, 0.20f, 1.00f);
+					if (cycle > 0.35f) {
+						be.aimAt(MIRROR_BALL, false);
+					} else {
+						float dir = (i == 5) ? 1f : -1f;
+						be.aimAt(new Vec3(
+								Room6Arena.CX + 0.5 + Mth.sin(t * 0.85f * dir) * 6.0,
+								Room6Arena.FLOOR + 1.2,
+								Room6Arena.CZ + 2.5 + Mth.cos(t * 0.65f) * 4.5), false);
+					}
 				}
 			} else {
 				// 2 крайних ринговых: неоновый циан, плавно скользят вдоль сцены и трибун

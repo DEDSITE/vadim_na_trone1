@@ -23,27 +23,28 @@ import java.util.HashMap;
 import java.util.Map;
 
 /**
- * Гигантский живой зацикленный концертный LED-экран (Jumbotron 11.4 × 5.4 блоков) позади трона Вадима!
- * Рисуется на 20 FPS в DynamicTexture (256 × 128, FilterMode.LINEAR, полный свет 0xF000F0):
- * - Вращающиеся концертные световые лучи/веер + неоновые волны + парящие боке-огни
- * - Живой 28-полосный эквалайзер с падающими золотыми пиками под 99.89 BPM
- * - Деликатная матричная LED-сетка
- * - Адаптация под фазу: концертная петля «ВАДИМ НА ТРОНЕ · КЛУБ ТРОН» -> живой счёт раунда в баттле -> красный глитч «ВЫЙДЕТ ТОЛЬКО ОДИН»!
+ * Гигантский живой зацикленный концертный LED-экран позади трона Вадима (Вариант C — «Андеграунд-Пламя & VHS»!).
+ * Расположен чисто перед чёрной стеной на Z = Z0 + 2.08 (внутри фермового портала StageFX, 11 × 5.5 блоков).
+ *
+ * 20 FPS DynamicTexture (256 × 128, FilterMode.LINEAR, FULL_BRIGHT 0xF000F0):
+ * - Живое многослойное пиксельное пламя по низу экрана + взлетающие искры-угли
+ * - Клубные диагональные прожекторные лучи + стробоскоп-вспышки ровно в 99.89 BPM
+ * - Тёмные VHS-сканлайны, золотая корона Вадима и живой огненный эквалайзер
+ * - Переключение по фазам: клубный луп «ВАДИМ НА ТРОНЕ / КЛУБ · ТРОН» → счёт и активный MC в баттле → красный глитч «ВЫЙДЕТ ТОЛЬКО ОДИН»!
  */
 public final class Room6LedScreen {
 	public static final Identifier TEX = VadimNaTrone.id("dynamic/room6_led");
 	private static final int W = 256, H = 128;
 
-	// Центр и полуразмеры экрана в мире (внутри фермового портала позади трона, смотрит на Юг +Z в зал!)
+	// Центр и полуразмеры экрана в мире (Z = Z0 + 2.08 — ПЕРЕД чёрным бетоном Z0+1, который заканчивается на Z0+2.0!)
 	private static final double CX = Room6Arena.CX + 0.5;
 	private static final double CY = Room6Arena.FLOOR + 6.75;
-	private static final double CZ = Room6Arena.Z0 + 1.55;
+	private static final double CZ = Room6Arena.Z0 + 2.08;
 	private static final float HX = 5.45f, HY = 2.75f;
 
 	private static DynamicTexture tex;
 	private static final int[] pixels = new int[W * H]; // ABGR для NativeImage
 	private static final float[] eqBars = new float[28];
-	private static final float[] eqPeaks = new float[28];
 	private static int animTick = 0;
 	private static boolean dirty = false;
 
@@ -55,6 +56,7 @@ public final class Room6LedScreen {
 		FONT.put('Г', new String[]{"11111","10000","10000","10000","10000","10000","10000"});
 		FONT.put('Д', new String[]{"00110","01010","01010","01010","01010","11111","10001"});
 		FONT.put('Е', new String[]{"11111","10000","10000","11110","10000","10000","11111"});
+		FONT.put('Ё', new String[]{"11111","10000","10000","11110","10000","10000","11111"});
 		FONT.put('Ж', new String[]{"10101","10101","01110","01110","10101","10101","10101"});
 		FONT.put('З', new String[]{"01110","10001","00001","00110","00001","10001","01110"});
 		FONT.put('И', new String[]{"10001","10001","10011","10101","11001","10001","10001"});
@@ -74,6 +76,7 @@ public final class Room6LedScreen {
 		FONT.put('Ц', new String[]{"10010","10010","10010","10010","10010","11111","00001"});
 		FONT.put('Ч', new String[]{"10001","10001","10001","01111","00001","00001","00001"});
 		FONT.put('Ш', new String[]{"10101","10101","10101","10101","10101","10101","11111"});
+		FONT.put('Щ', new String[]{"10101","10101","10101","10101","10101","11111","00001"});
 		FONT.put('Ы', new String[]{"10001","10001","10001","11101","10101","10101","11101"});
 		FONT.put('Ь', new String[]{"10000","10000","10000","11110","10001","10001","11110"});
 		FONT.put('Э', new String[]{"01110","10001","00001","00111","00001","10001","01110"});
@@ -92,12 +95,46 @@ public final class Room6LedScreen {
 		FONT.put(':', new String[]{"000","010","010","000","010","010","000"});
 		FONT.put('·', new String[]{"000","000","000","010","000","000","000"});
 		FONT.put('-', new String[]{"0000","0000","0000","1111","0000","0000","0000"});
+		FONT.put('/', new String[]{"00001","00010","00010","00100","01000","01000","10000"});
 		FONT.put(' ', new String[]{"000","000","000","000","000","000","000"});
-		FONT.put('V', new String[]{"10001","10001","10001","10001","10001","01010","00100"});
-		FONT.put('S', new String[]{"01110","10001","10000","01110","00001","10001","01110"});
-		FONT.put('M', new String[]{"10001","11011","10101","10101","10001","10001","10001"});
+		FONT.put('A', new String[]{"01110","10001","10001","11111","10001","10001","10001"});
+		FONT.put('B', new String[]{"11110","10001","10001","11110","10001","10001","11110"});
 		FONT.put('C', new String[]{"01110","10001","10000","10000","10000","10001","01110"});
+		FONT.put('D', new String[]{"11110","10001","10001","10001","10001","10001","11110"});
+		FONT.put('E', new String[]{"11111","10000","10000","11110","10000","10000","11111"});
+		FONT.put('F', new String[]{"11111","10000","10000","11110","10000","10000","10000"});
+		FONT.put('G', new String[]{"01110","10001","10000","10111","10001","10001","01110"});
+		FONT.put('H', new String[]{"10001","10001","10001","11111","10001","10001","10001"});
+		FONT.put('I', new String[]{"01110","00100","00100","00100","00100","00100","01110"});
+		FONT.put('J', new String[]{"00111","00010","00010","00010","10010","10010","01100"});
+		FONT.put('K', new String[]{"10001","10010","10100","11000","10100","10010","10001"});
+		FONT.put('L', new String[]{"10000","10000","10000","10000","10000","10000","11111"});
+		FONT.put('M', new String[]{"10001","11011","10101","10101","10001","10001","10001"});
+		FONT.put('N', new String[]{"10001","11001","10101","10011","10001","10001","10001"});
+		FONT.put('O', new String[]{"01110","10001","10001","10001","10001","10001","01110"});
+		FONT.put('P', new String[]{"11110","10001","10001","11110","10000","10000","10000"});
+		FONT.put('Q', new String[]{"01110","10001","10001","10001","10101","10010","01101"});
+		FONT.put('R', new String[]{"11110","10001","10001","11110","10100","10010","10001"});
+		FONT.put('S', new String[]{"01110","10001","10000","01110","00001","10001","01110"});
+		FONT.put('T', new String[]{"11111","00100","00100","00100","00100","00100","00100"});
+		FONT.put('U', new String[]{"10001","10001","10001","10001","10001","10001","01110"});
+		FONT.put('V', new String[]{"10001","10001","10001","10001","10001","01010","00100"});
+		FONT.put('W', new String[]{"10001","10001","10001","10101","10101","11011","10001"});
+		FONT.put('X', new String[]{"10001","10001","01010","00100","01010","10001","10001"});
+		FONT.put('Y', new String[]{"10001","10001","01010","00100","00100","00100","00100"});
+		FONT.put('Z', new String[]{"11111","00001","00010","00100","01000","10000","11111"});
+		FONT.put('_', new String[]{"00000","00000","00000","00000","00000","00000","11111"});
 	}
+
+	private static final String[] CROWN = {
+			"100000010000001",
+			"110000111000011",
+			"111001111100111",
+			"111111101111111",
+			"111111111111111",
+			"011111111111110",
+			"011111111111110"
+	};
 
 	private Room6LedScreen() {}
 
@@ -114,142 +151,153 @@ public final class Room6LedScreen {
 		int sub = Room6BattleClient.subPhase();
 		boolean alert = phase >= Room6.PHASE_BETRAYAL;
 		boolean playerTurn = phase == Room6.PHASE_BATTLE && sub == Room6Battle.SUB_PLAYER_TURN;
-		boolean vadimTurn = phase == Room6.PHASE_BATTLE && sub == Room6Battle.SUB_VADIM;
 
-		// Ритмический импульс под 99.89 BPM (один постоянный темп!)
+		// Ритмический импульс ровно под 99.89 BPM!
 		float beat = (t * 99.89f / 60.0f);
 		float kick = (float) Math.pow(1.0 - (beat % 1.0), 3.0);
 
-		// Базовая палитра (R, G, B 0..255)
-		float pr1, pg1, pb1, pr2, pg2, pb2;
-		if (alert) {
-			pr1 = 230; pg1 = 18; pb1 = 36;
-			pr2 = 90;  pg2 = 4;  pb2 = 14;
-		} else if (playerTurn) {
-			pr1 = 30;  pg1 = 215; pb1 = 245;
-			pr2 = 125; pg2 = 45;  pb2 = 220;
-		} else if (vadimTurn) {
-			pr1 = 245; pg1 = 36;  pb1 = 68;
-			pr2 = 235; pg2 = 165; pb2 = 38;
-		} else {
-			// Зацикленная клубная концертная тема: фиолет + малиновый неон + золото!
-			float shift = 0.5f + 0.5f * Mth.sin(t * 0.45f);
-			pr1 = 225 - shift * 95; pg1 = 32 + shift * 55; pb1 = 110 + shift * 135;
-			pr2 = 235; pg2 = 162; pb2 = 46;
-		}
-
-		// 1. Фон: вращающиеся концертные лучи + синтезаторные волны + LED-матрица!
+		// 1. Фон Варианта C («Андеграунд-Пламя & VHS»): тёмно-багровый градиент + диагональные лучи + VHS-стробоскоп!
+		float strobe = (!alert && kick > 0.62f) ? (kick - 0.62f) * 1.15f : 0f;
 		for (int y = 0; y < H; y++) {
-			float ny = (y - H * 0.58f) / (float) H;
-			boolean scanDark = (y & 1) == 1;
-			float scanMul = scanDark ? 0.78f : 1.0f;
-			// Горизонтальная перспектива (ретро-волны в нижней трети)
-			float gridWave = 0f;
-			if (!alert && y > 82) {
-				float depth = (y - 80) / 48.0f;
-				float line = ((1.0f / (depth + 0.12f)) - t * 2.2f);
-				if (Math.abs(line - Math.round(line)) < 0.08f) gridWave = 0.35f * depth;
+			float fy = y / (float) H;
+			boolean scanDark = (y % 3) == 2;
+			float scanMul = scanDark ? 0.72f : 1.0f;
+			float baseR, baseG, baseB;
+			if (alert) {
+				boolean flash = ((animTick / 6) % 2) == 0;
+				baseR = flash ? 48f : 22f;
+				baseG = 3f;
+				baseB = 8f;
+			} else if (playerTurn) {
+				// На ходе MC: огненный андеграунд с холодным циановым отсветом сверху
+				baseR = 12f + fy * 76f;
+				baseG = 14f + (1f - fy) * 32f + fy * 16f;
+				baseB = 34f + (1f - fy) * 52f;
+			} else {
+				// Классический Вариант C: угольно-багровый верх -> раскалённый низ!
+				baseR = 15f + fy * fy * 115f;
+				baseG = 4f + fy * fy * 24f;
+				baseB = 10f + (1f - fy) * 12f;
 			}
 			for (int x = 0; x < W; x++) {
 				float nx = (x - W * 0.5f) / (float) W;
+				float ny = (y - H * 0.85f) / (float) H;
 				float ang = (float) Math.atan2(ny, nx);
-				float dist = Mth.sqrt(nx * nx + ny * ny);
 
-				// Вращающиеся концертные лучи-лопасти из центра сцены
-				float ray1 = Mth.sin(ang * 7.0f + t * (alert ? 2.6f : 1.15f));
-				float ray2 = Mth.cos(ang * 5.0f - t * 0.78f);
-				float beam = Math.max(0f, ray1 * 0.6f + ray2 * 0.4f);
-				beam = beam * beam * (alert ? (0.45f + 0.35f * Mth.sin(t * 9f)) : (0.38f + kick * 0.32f));
-				float rad = Math.max(0f, 1.0f - dist * 1.15f);
+				// Мягкие диагональные лучи из-за пламени
+				float ray = Math.max(0f, Mth.sin(ang * 6.0f + t * 0.9f) * 0.55f + Mth.cos(ang * 4.0f - t * 0.55f) * 0.45f);
+				ray = ray * ray * (alert ? 0.25f : (0.28f + kick * 0.25f));
 
-				// Плавные неоновые волны по центру
-				float wv = Mth.sin(nx * 10.0f + t * 2.1f) * 0.14f + Mth.cos(nx * 6.0f - t * 1.4f) * 0.08f;
-				float ribbon = Math.max(0f, 1.0f - Math.abs(ny + 0.08f - wv) * 14.0f) * (alert ? 0.25f : 0.65f);
+				float r = baseR + ray * (alert ? 150f : 145f) + strobe * 110f;
+				float g = baseG + ray * (playerTurn ? 120f : 65f) + strobe * 85f;
+				float b = baseB + ray * (playerTurn ? 165f : 18f) + strobe * 55f;
 
-				float r = 10f + (pr1 * beam * rad) + (pr2 * ribbon) + pr1 * gridWave;
-				float g = 7f  + (pg1 * beam * rad) + (pg2 * ribbon) + pg1 * gridWave;
-				float b = 16f + (pb1 * beam * rad) + (pb2 * ribbon) + pb1 * gridWave;
-
-				// Сбой VHS-помех в фазе «ВЫЙДЕТ ТОЛЬКО ОДИН»
-				if (alert && ((animTick + y * 3) % 29 == 0)) {
-					r += 65f; g += 8f; b += 12f;
+				// VHS-помеха горизонтальной полосой
+				if (alert && ((animTick * 7 + y * 3) % 37 == 0)) {
+					r += 110f; g += 12f; b += 18f;
+				} else if (!alert && ((animTick * 3 + y * 5) % 83 == 0)) {
+					r += 24f; g += 14f; b += 10f;
 				}
-				r *= scanMul; g *= scanMul; b *= scanMul;
-				pixels[y * W + x] = pack(r, g, b);
+				pixels[y * W + x] = pack(r * scanMul, g * scanMul, b * scanMul);
 			}
 		}
 
-		// 2. Парящие концертные боке-огни
+		// 2. Живое многослойное пиксельное пламя по нижнему краю (4px столбцы — фирменный стиль Варианта C!)
 		if (!alert) {
-			for (int i = 0; i < 16; i++) {
-				float bx = ((i * 53.7f + Mth.sin(t * 0.6f + i) * 18f) % W + W) % W;
-				float by = ((H - ((t * (14f + (i % 5) * 4f) + i * 29f) % (H + 16))) + H) % H;
-				int rad = (i % 3 == 0) ? 3 : 2;
-				int col = (i % 3 == 0) ? pack(255, 220, 120) : (i % 3 == 1 ? pack(255, 70, 130) : pack(90, 230, 255));
-				drawGlowDot((int) bx, (int) by, rad, col);
+			for (int x = 0; x < W; x += 4) {
+				float w1 = Mth.sin(t * 6.8f + x * 0.085f);
+				float w2 = Mth.cos(t * 10.4f - x * 0.055f);
+				float w3 = Mth.sin(t * 4.2f + x * 0.14f);
+				float edgeBoost = 1.0f + 0.25f * Math.abs((x - W * 0.5f) / (W * 0.5f));
+				int fh = Math.max(12, Math.min(62, Math.round((24f + w1 * 11f + w2 * 8f + w3 * 5f + kick * 16f) * edgeBoost)));
+				int hMid = Math.round(fh * 0.62f);
+				int hCore = Math.round(fh * 0.30f);
+				fillRect(x, H - fh, x + 4, H, pack(235, 42, 22));
+				fillRect(x, H - hMid, x + 4, H, pack(255, 148, 28));
+				fillRect(x, H - hCore, x + 4, H, pack(255, 232, 130));
 			}
-		}
 
-		// 3. Живой 28-полосный концертный эквалайзер в нижней части
-		if (!alert) {
-			for (int i = 0; i < eqBars.length; i++) {
-				float centerBoost = 1.0f - Math.abs(i - 13.5f) / 16.0f;
-				float target = (0.18f + 0.55f * Math.abs(Mth.sin(t * (3.2f + (i % 5) * 0.55f) + i * 0.62f))
-						+ kick * 0.42f * centerBoost) * 44f;
-				eqBars[i] += (target - eqBars[i]) * 0.38f;
-				if (eqBars[i] > eqPeaks[i]) eqPeaks[i] = eqBars[i];
-				else eqPeaks[i] = Math.max(eqBars[i], eqPeaks[i] - 0.65f);
+			// Летящие вверх огненные угли и искры!
+			for (int i = 0; i < 24; i++) {
+				float ex = ((i * 37.3f + Mth.sin(t * 1.4f + i * 1.7f) * 16f) % W + W) % W;
+				float ey = ((H - ((t * (22f + (i % 5) * 6f) + i * 21f) % (H + 10))) + H) % H;
+				int sz = (i % 3 == 0) ? 3 : 2;
+				int col = (i % 2 == 0) ? pack(255, 220, 110) : pack(255, 95, 36);
+				fillRect((int) ex, (int) ey, (int) ex + sz, (int) ey + sz, col);
+			}
 
-				int bx0 = 14 + i * 8;
-				int bh = Math.min(48, Math.round(eqBars[i]));
-				for (int yy = 0; yy < bh; yy += 3) {
-					float ratio = yy / 48.0f;
-					int col = (i % 2 == 0)
-							? pack(pr1 * (0.65f + 0.35f * ratio), pg1 + ratio * 90f, pb1)
-							: pack(pr2, pg2 * (0.65f + 0.35f * ratio), pb2 + ratio * 70f);
-					fillRect(bx0, H - 7 - yy - 2, bx0 + 6, H - 7 - yy, col);
+			// 28-полосный тонкий золотой спектр поверх пламени во время баттла
+			if (phase == Room6.PHASE_BATTLE) {
+				for (int i = 0; i < eqBars.length; i++) {
+					float tgt = (0.22f + 0.55f * Math.abs(Mth.sin(t * (3.8f + (i % 5) * 0.5f) + i * 0.6f)) + kick * 0.45f) * 32f;
+					eqBars[i] += (tgt - eqBars[i]) * 0.4f;
+					int bh = Math.round(eqBars[i]);
+					int bx = 14 + i * 8;
+					int col = playerTurn ? pack(110, 230, 255) : pack(255, 214, 90);
+					fillRect(bx, H - 5 - bh, bx + 5, H - 5 - bh + 3, col);
 				}
-				int py = H - 7 - Math.min(50, Math.round(eqPeaks[i]));
-				fillRect(bx0, py - 2, bx0 + 6, py, pack(255, 245, 200));
 			}
+
+			// Пиксельная золотая корона Вадима сверху (слегка дышит в бит!)
+			drawCrown(W / 2, 16, kick > 0.5f ? pack(255, 240, 145) : pack(255, 202, 62));
 		}
 
-		// 4. Полупрозрачная тёмная лента в центре под логотип (для супер-читаемости!)
-		for (int y = 26; y < 80; y++) {
+		// 3. Полупрозрачная тёмная плашка в центре для бритвенной читаемости надписи
+		for (int y = 34; y < 86; y++) {
 			for (int x = 14; x < W - 14; x++) {
 				int abgr = pixels[y * W + x];
-				int r = (abgr & 0xFF) >> 1;
-				int g = ((abgr >> 8) & 0xFF) >> 1;
-				int b = ((abgr >> 16) & 0xFF) >> 1;
+				int r = ((abgr & 0xFF) * 42) / 100;
+				int g = (((abgr >> 8) & 0xFF) * 42) / 100;
+				int b = (((abgr >> 16) & 0xFF) * 42) / 100;
 				pixels[y * W + x] = 0xFF000000 | (b << 16) | (g << 8) | r;
 			}
 		}
 
-		// 5. Неоновая рамка по периметру Jumbotron-экрана
-		int frameCol = alert ? pack(245, 32, 54) : (playerTurn ? pack(48, 220, 245) : pack(242, 185, 68));
+		// 4. Яркая неоновая рамка по краям Jumbotron
+		int frameCol = alert ? pack(255, 28, 48) : (playerTurn ? pack(110, 230, 255) : pack(255, 186, 52));
 		fillRect(0, 0, W, 3, frameCol);
 		fillRect(0, H - 3, W, H, frameCol);
 		fillRect(0, 0, 3, H, frameCol);
 		fillRect(W - 3, 0, W, H, frameCol);
 
-		// 6. Текстовый слой (динамический под текущую фазу!)
+		// 5. Текстовый слой под текущую фазу
 		if (alert) {
-			boolean blink = (animTick / 10) % 2 == 0;
-			int c1 = blink ? pack(255, 230, 232) : pack(255, 85, 100);
-			drawTextCentered("ВЫЙДЕТ", W / 2, 42, 2, c1, pack(255, 20, 42));
-			drawTextCentered("ТОЛЬКО ОДИН", W / 2, 66, 2, pack(255, 120, 134), pack(210, 14, 34));
+			boolean blink = (animTick / 8) % 2 == 0;
+			int c1 = blink ? pack(255, 240, 240) : pack(255, 68, 84);
+			drawTextCentered("ВЫЙДЕТ", W / 2, 48, 2, c1, pack(255, 16, 36));
+			drawTextCentered("ТОЛЬКО ОДИН", W / 2, 72, 2, pack(255, 118, 128), pack(220, 12, 30));
 		} else if (phase == Room6.PHASE_BATTLE && sub != Room6Battle.SUB_NONE) {
-			String top = "РАУНД " + Room6BattleClient.roundNum() + " · " + Room6BattleClient.teamPts() + " : " + Room6BattleClient.vadimPts();
-			String bot = sub == Room6Battle.SUB_VADIM ? "MC ВАДИМ"
-					: sub == Room6Battle.SUB_JUDGING ? "СУДЬЯ ДУМАЕТ"
-					: sub == Room6Battle.SUB_VERDICT ? "ВЕРДИКТ"
-					: "КЛУБ · ТРОН";
-			drawTextCentered(top, W / 2, 42, 2, pack(255, 248, 232), pack(255, 42, 84));
-			drawTextCentered(bot, W / 2, 66, 2, playerTurn ? pack(140, 244, 255) : pack(255, 224, 136),
-					playerTurn ? pack(30, 180, 220) : pack(220, 110, 30));
+			String top = "РАУНД " + Room6BattleClient.roundNum() + "/3 · " + Room6BattleClient.teamPts() + " : " + Room6BattleClient.vadimPts();
+			String bot;
+			if (sub == Room6Battle.SUB_VADIM) bot = "MC ВАДИМ";
+			else if (sub == Room6Battle.SUB_PLAYER_TURN) {
+				String nm = Room6BattleClient.activeMcName();
+				if (nm.length() > 14) nm = nm.substring(0, 14);
+				bot = "ХОД: " + nm;
+			} else if (sub == Room6Battle.SUB_JUDGING) bot = "СУДЬЯ ДУМАЕТ";
+			else if (sub == Room6Battle.SUB_VERDICT) bot = "ВЕРДИКТ";
+			else bot = "КЛУБ · ТРОН";
+			drawTextCentered(top, W / 2, 48, 2, pack(255, 246, 224), pack(255, 48, 48));
+			drawTextCentered(bot, W / 2, 72, 2,
+					playerTurn ? pack(130, 240, 255) : pack(255, 214, 96),
+					playerTurn ? pack(40, 180, 235) : pack(235, 92, 28));
 		} else {
-			drawTextCentered("ВАДИМ НА ТРОНЕ", W / 2, 42, 2, pack(255, 248, 240), pack(245, 36, 90));
-			drawTextCentered("КЛУБ · ТРОН", W / 2, 66, 2, pack(255, 224, 138), pack(185, 65, 230));
+			drawTextCentered("ВАДИМ НА ТРОНЕ", W / 2, 48, 2, pack(255, 248, 234), pack(255, 48, 36));
+			drawTextCentered("КЛУБ · ТРОН", W / 2, 72, 2, pack(255, 214, 90), pack(220, 72, 28));
+		}
+	}
+
+	private static void drawCrown(int cx, int cy, int col) {
+		int scale = 2;
+		int sx = cx - (CROWN[0].length() * scale) / 2;
+		int sy = cy - (CROWN.length * scale) / 2;
+		int gem = pack(255, 42, 68);
+		for (int ry = 0; ry < CROWN.length; ry++) {
+			for (int rx = 0; rx < CROWN[ry].length(); rx++) {
+				char ch = CROWN[ry].charAt(rx);
+				if (ch == '1') fillRect(sx + rx * scale, sy + ry * scale, sx + (rx + 1) * scale, sy + (ry + 1) * scale, col);
+				else if (ry == 3 && rx == 7) fillRect(sx + rx * scale, sy + ry * scale, sx + (rx + 1) * scale, sy + (ry + 1) * scale, gem);
+			}
 		}
 	}
 
@@ -269,26 +317,6 @@ public final class Room6LedScreen {
 		}
 	}
 
-	private static void drawGlowDot(int cx, int cy, int r, int col) {
-		int cr = col & 0xFF, cg = (col >> 8) & 0xFF, cb = (col >> 16) & 0xFF;
-		for (int dy = -r; dy <= r; dy++) {
-			int y = cy + dy;
-			if (y < 0 || y >= H) continue;
-			for (int dx = -r; dx <= r; dx++) {
-				int x = cx + dx;
-				if (x < 0 || x >= W) continue;
-				int d2 = dx * dx + dy * dy;
-				if (d2 > r * r) continue;
-				int old = pixels[y * W + x];
-				float k = 1.0f - (float) d2 / (r * r + 1f);
-				int nr = Math.min(255, (old & 0xFF) + Math.round(cr * k * 0.6f));
-				int ng = Math.min(255, ((old >> 8) & 0xFF) + Math.round(cg * k * 0.6f));
-				int nb = Math.min(255, ((old >> 16) & 0xFF) + Math.round(cb * k * 0.6f));
-				pixels[y * W + x] = 0xFF000000 | (nb << 16) | (ng << 8) | nr;
-			}
-		}
-	}
-
 	private static void drawTextCentered(String text, int cx, int cy, int scale, int fg, int glow) {
 		String up = text.toUpperCase();
 		int tw = 0;
@@ -301,7 +329,6 @@ public final class Room6LedScreen {
 		int sy = cy - (7 * scale) / 2;
 		int gr = glow & 0xFF, gg = (glow >> 8) & 0xFF, gb = (glow >> 16) & 0xFF;
 
-		// Свечение
 		int x = sx;
 		for (int i = 0; i < up.length(); i++) {
 			String[] g = FONT.getOrDefault(up.charAt(i), FONT.get(' '));
@@ -325,7 +352,6 @@ public final class Room6LedScreen {
 			}
 			x += (g[0].length() + 1) * scale;
 		}
-		// Чёткое ядро букв
 		x = sx;
 		for (int i = 0; i < up.length(); i++) {
 			String[] g = FONT.getOrDefault(up.charAt(i), FONT.get(' '));
@@ -362,7 +388,7 @@ public final class Room6LedScreen {
 		return tex != null;
 	}
 
-	/** WorldRenderEvents.AFTER_ENTITIES: гигантский живой концертный LED-экран позади трона! */
+	/** WorldRenderEvents.AFTER_ENTITIES: гигантский живой концертный LED-экран (Вариант C) позади трона! */
 	public static void render(WorldRenderContext ctx) {
 		if (!ClientZone.room6() || !upload()) return;
 		Vec3 cam = ctx.worldState().cameraRenderState.pos;
@@ -372,7 +398,6 @@ public final class Room6LedScreen {
 		ctx.commandQueue().submitCustomGeometry(ps, RenderTypes.entitySolid(TEX), (p, vc) -> {
 			Matrix4f m = p.pose();
 			int full = 0xF000F0;
-			// Смотрит на +Z (в зал): обход против часовой со стороны зрителя
 			vc.addVertex(m, -HX, -HY, 0f).setColor(255, 255, 255, 255).setUv(0f, 1f).setOverlay(OverlayTexture.NO_OVERLAY).setLight(full).setNormal(p, 0, 0, 1);
 			vc.addVertex(m, HX, -HY, 0f).setColor(255, 255, 255, 255).setUv(1f, 1f).setOverlay(OverlayTexture.NO_OVERLAY).setLight(full).setNormal(p, 0, 0, 1);
 			vc.addVertex(m, HX, HY, 0f).setColor(255, 255, 255, 255).setUv(1f, 0f).setOverlay(OverlayTexture.NO_OVERLAY).setLight(full).setNormal(p, 0, 0, 1);

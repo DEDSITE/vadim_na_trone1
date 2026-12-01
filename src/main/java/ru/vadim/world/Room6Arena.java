@@ -222,13 +222,16 @@ public final class Room6Arena {
 				set(l, x, y, Z0 + 1, black);
 			}
 		}
-		// Фермовый портал StageFX ровно по краям живого LED-экрана!
+		// Фермовый портал StageFX ровно по краям живого LED-экрана (z = Z0+2, чтобы экран Z0+2.08 был чисто в раме!)
 		for (int y = FLOOR + 3; y <= CEIL - 1; y++) {
 			set(l, CX - 6, y, Z0 + 1, truss);
 			set(l, CX + 6, y, Z0 + 1, truss);
+			set(l, CX - 6, y, Z0 + 2, truss);
+			set(l, CX + 6, y, Z0 + 2, truss);
 		}
 		for (int x = CX - 6; x <= CX + 6; x++) {
 			set(l, x, CEIL - 1, Z0 + 1, truss);
+			set(l, x, CEIL - 1, Z0 + 2, truss);
 		}
 		// Тяжёлые бархатные занавесы Macaw's Windows по внешним кулисам сцены
 		BlockState redCurt = bs(l, "mcwwindows:red_curtain[facing=south,tied=none]", "minecraft:red_wool");
@@ -372,8 +375,9 @@ public final class Room6Arena {
 				}
 			}
 		}
-		set(l, DOOR_X - 1, FLOOR + 5, DOOR_Z, redLight);
-		set(l, DOOR_X - 2, FLOOR + 4, DOOR_Z, Blocks.LIGHT.defaultBlockState().setValue(LightBlock.LEVEL, 13));
+		// Красный фонарь высоко над кровавой надписью (чтобы НИЧЕГО не перекрывало «ВЫЙДЕТ ТОЛЬКО ОДИН»!)
+		set(l, DOOR_X - 1, FLOOR + 7, DOOR_Z, redLight);
+		set(l, DOOR_X - 2, FLOOR + 5, DOOR_Z, Blocks.LIGHT.defaultBlockState().setValue(LightBlock.LEVEL, 14));
 
 		// Комната-Пресс («Заглушка» 7×7: x 639..645, z -12..-6, y 64..68)
 		BlockState gray = Blocks.GRAY_CONCRETE.defaultBlockState();
@@ -495,23 +499,31 @@ public final class Room6Arena {
 		final List<CrowdMemberEntity> crowd = new ArrayList<>();
 		Display.TextDisplay doorStatus;
 		Display.TextDisplay stageStatus;
-		Display.BlockDisplay pressWallNorth;
-		Display.BlockDisplay pressWallSouth;
+		final Display.TextDisplay[] micLabels = new Display.TextDisplay[3];
+		Display.ItemDisplay pressWallNorth;
+		Display.ItemDisplay pressWallSouth;
 	}
 
-	static Spawned spawnAllEntities(ServerLevel l, List<Entity> live, String tag, String doorBtnTag, String startBtnTag) {
+	static Spawned spawnAllEntities(ServerLevel l, List<Entity> live, String tag, String doorBtnTag, String micBtnPrefix) {
 		Spawned res = new Spawned();
 		double stageLow = FLOOR + 2.0;  // верх нижнего подиума сцены (блоки y = FLOOR+1)
 		double stageTop = FLOOR + 3.0;  // верх трона (блоки y = FLOOR+2)
 		double hallFloor = FLOOR + 1.0; // основной пол зала (блоки y = FLOOR)
 
-		// 1. ЦЕНТР СЦЕНЫ: Золотой Трон + неоновая вывеска «КЛУБ · ТРОН» над живым LED-экраном Room6LedScreen + микрофоны!
+		// 1. ЦЕНТР СЦЕНЫ: Золотой Трон + неоновая вывеска «КЛУБ · ТРОН» ПЕРЕД стеной (Z0 + 2.15!) + микрофоны!
 		spawnModel(l, live, tag, "room6_throne", CX + 0.5, stageTop, Z0 + 4.15, 0f, 1.95f);
-		spawnModel(l, live, tag, "room6_neon_club", CX + 0.5, FLOOR + 10.65, Z0 + 1.85, 0f, 2.15f);
+		spawnModel(l, live, tag, "room6_neon_club", CX + 0.5, FLOOR + 10.65, Z0 + 2.18, 0f, 2.15f);
 
-		spawnModel(l, live, tag, "room6_mic_stand", CX + 0.5, stageTop, Z0 + 7.2, 180f, 1.05f);
-		for (Vec3 sp : PLAYER_SPOTS) {
-			spawnModel(l, live, tag, "room6_mic_stand", sp.x, hallFloor, sp.z - 1.15, 0f, 1.05f);
+		spawnFloorModel(l, live, tag, "room6_mic_stand", CX + 0.5, stageTop, Z0 + 7.2, 180f, 1.15f);
+		for (int i = 0; i < PLAYER_SPOTS.length; i++) {
+			Vec3 sp = PLAYER_SPOTS[i];
+			double mx = sp.x, mz = sp.z - 0.90;
+			spawnFloorModel(l, live, tag, "room6_mic_stand", mx, hallFloor, mz, 0f, 1.22f);
+			spawnButton(l, live, tag, micBtnPrefix + i, mx, hallFloor, mz, 1.65f, 2.45f);
+			res.micLabels[i] = spawnText(l, live, tag, mx, hallFloor + 2.15, mz, 0f, 0.72f,
+					Display.BillboardConstraints.VERTICAL,
+					Component.literal("МИКРОФОН #" + (i + 1) + "\n").withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD)
+							.append(Component.literal("[ПКМ] Встать к микрофону").withStyle(ChatFormatting.AQUA)));
 		}
 
 		// 2. КОНЦЕРТНЫЙ ЗВУК, ПИРОТЕХНИКА И СВЕТОВОЙ РИГ STAGECRAFT НА СЦЕНЕ!
@@ -599,10 +611,10 @@ public final class Room6Arena {
 			spawnModel(l, live, tag, albums[i], X0 + 1.12, FLOOR + 4.3, az[i], -90f, 1.45f);
 		}
 
-		// 6. ФИНАЛЬНАЯ ДВЕРЬ «ВЫЙДЕТ ТОЛЬКО ОДИН» + СВЕТЯЩАЯСЯ ТАБЛИЧКА EXIT + ХИТБОКС
-		spawnModel(l, live, tag, "room6_door_sign", DOOR_X - 0.15, FLOOR + 4.7, DOOR_Z + 0.5, -90f, 1.85f);
+		// 6. ГИГАНТСКАЯ КРОВАВАЯ НАДПИСЬ «ВЫЙДЕТ ТОЛЬКО ОДИН» (4.35 × 2.18 блока чисто ПЕРЕД стеной!) + EXIT + ХИТБОКС
+		spawnModel(l, live, tag, "room6_door_sign", DOOR_X - 0.12, FLOOR + 5.15, DOOR_Z + 0.5, -90f, 1.48f);
 		spawnModel(l, live, tag, "room6_sc_exit_sign", PRESS_X0 - 0.2, FLOOR + 3.85, DOOR_Z + 0.5, -90f, 1.15f);
-		res.doorStatus = spawnText(l, live, tag, DOOR_X - 0.35, FLOOR + 3.85, DOOR_Z + 0.5, 90f, 0.80f,
+		res.doorStatus = spawnText(l, live, tag, DOOR_X - 0.35, FLOOR + 3.35, DOOR_Z + 0.5, 90f, 0.78f,
 				Display.BillboardConstraints.FIXED,
 				Component.literal("ЗАБЛОКИРОВАНО\n").withStyle(ChatFormatting.RED, ChatFormatting.BOLD)
 						.append(Component.literal("Сначала победи Вадима").withStyle(ChatFormatting.GRAY)));
@@ -614,12 +626,11 @@ public final class Room6Arena {
 				Component.literal("ВЫХОД\n").withStyle(ChatFormatting.GREEN, ChatFormatting.BOLD)
 						.append(Component.literal("Ты справился...").withStyle(ChatFormatting.GRAY)));
 
-		// Интерактивный пульт-микрофон в центре ринга для запуска шоу
-		res.stageStatus = spawnText(l, live, tag, CX + 0.5, FLOOR + 2.9, CZ + 0.8, 0f, 0.78f,
+		// Информационная голограмма над центром баттл-ринга (показывает готовность микрофонов 0/2 или 0/3!)
+		res.stageStatus = spawnText(l, live, tag, CX + 0.5, FLOOR + 4.35, CZ + 2.2, 0f, 0.88f,
 				Display.BillboardConstraints.VERTICAL,
-				Component.literal("КЛУБ «ТРОН» · БОСС-ФАЙТ\n").withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD)
-						.append(Component.literal("ПКМ по микрофону: начать баттл 3 vs Вадим").withStyle(ChatFormatting.AQUA)));
-		spawnButton(l, live, tag, startBtnTag, CX + 0.5, FLOOR + 1.0, CZ + 0.8, 1.8f, 2.2f);
+				Component.literal("КЛУБ «ТРОН» · РЭП-БАТТЛ ПРОТИВ ВАДИМА\n").withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD)
+						.append(Component.literal("Подойдите к микрофонам и нажмите ПКМ!").withStyle(ChatFormatting.AQUA)));
 
 		// 7. ЖИВОЙ 3D-БОСС ВАДИМ НА СЦЕНЕ
 		VadimBossEntity vadim = ModEntities.VADIM_BOSS.create(l, EntitySpawnReason.TRIGGERED);
@@ -658,77 +669,71 @@ public final class Room6Arena {
 			}
 		}
 
-		// 9. ДВЕ ПОДВИЖНЫЕ СТАЛЬНЫЕ СТЕНЫ КОМНАТЫ-ПРЕССА (BlockDisplay 7×5×1 + реальные железные блоки!)
-		res.pressWallNorth = spawnPressWall(l, live, tag, PRESS_X0, FLOOR + 1, PRESS_Z0, -0.85f);
-		res.pressWallSouth = spawnPressWall(l, live, tag, PRESS_X0, FLOOR + 1, PRESS_Z1, 0.85f);
+		// 9. ДВЕ ГИДРАВЛИЧЕСКИЕ 3D-ПЛИТЫ ПРЕССА (клёпаная броня + полосы опасности + 4 поршня, БЕЗ кубиков IRON_BLOCK!)
+		res.pressWallNorth = spawnPressWall(l, live, tag, 0f, -4.45f);
+		res.pressWallSouth = spawnPressWall(l, live, tag, 180f, 4.45f);
 
 		return res;
 	}
 
-	private static Display.BlockDisplay spawnPressWall(ServerLevel l, List<Entity> live, String tag, double x, double y, double z, float initShiftZ) {
-		Display.BlockDisplay bd = EntityType.BLOCK_DISPLAY.create(l, EntitySpawnReason.TRIGGERED);
-		if (bd == null) return null;
-		bd.setBlockState(Blocks.IRON_BLOCK.defaultBlockState());
-		bd.setPos(x, y, z);
-		bd.setWidth(14.0f);
-		bd.setHeight(8.0f);
-		bd.setBrightnessOverride(new Brightness(13, 13));
-		bd.setTransformationInterpolationDelay(0);
-		bd.setTransformationInterpolationDuration(2);
-		bd.setTransformation(new Transformation(new Vector3f(0f, 0f, initShiftZ), null, new Vector3f(7.0f, 5.0f, 1.0f), null));
-		bd.setViewRange(4.0f);
-		bd.addTag(tag);
-		live.add(bd);
-		l.addFreshEntity(bd);
-		return bd;
+	private static Display.ItemDisplay spawnPressWall(ServerLevel l, List<Entity> live, String tag, float yawDeg, float initShiftZ) {
+		Display.ItemDisplay d = EntityType.ITEM_DISPLAY.create(l, EntitySpawnReason.TRIGGERED);
+		if (d == null) return null;
+		ItemStack st = new ItemStack(Items.PAPER);
+		st.set(DataComponents.ITEM_MODEL, VadimNaTrone.id("room6_press_wall"));
+		d.setItemStack(st);
+		d.setItemTransform(ItemDisplayContext.NONE);
+		// Якорь строго в центре освещённой комнаты Пресса (642.5, 66.5, -8.5), чтобы плита НИКОГДА не чернела в стенах!
+		d.setPos(PRESS_X0 + 3.5, FLOOR + 3.5, DOOR_Z + 0.5);
+		d.setWidth(18.0f);
+		d.setHeight(10.0f);
+		d.setBrightnessOverride(new Brightness(14, 14));
+		d.setTransformationInterpolationDelay(0);
+		d.setTransformationInterpolationDuration(1);
+		Quaternionf rot = new Quaternionf().rotateY((float) Math.toRadians(yawDeg));
+		d.setTransformation(new Transformation(new Vector3f(0f, 0f, initShiftZ), rot, new Vector3f(7.0f, 5.0f, 2.2f), null));
+		d.setViewRange(4.0f);
+		d.addTag(tag);
+		live.add(d);
+		l.addFreshEntity(d);
+		return d;
 	}
 
-	/** Очищает реальные блоки внутри камеры Пресса (при сбросе или перед новым запуском). */
+	/** Очищает камеру Пресса (восстанавливает одинокую лампу по центру). */
 	static void resetPressBlocks(ServerLevel l) {
 		BlockState air = Blocks.AIR.defaultBlockState();
 		for (int x = PRESS_X0; x <= PRESS_X1; x++) {
 			for (int z = PRESS_Z0; z <= PRESS_Z1; z++) {
 				for (int y = FLOOR + 1; y <= PRESS_CEIL - 1; y++) {
-					if (x == 642 && z == DOOR_Z && (y == PRESS_CEIL - 1 || y == PRESS_CEIL - 2)) continue;
-					if (x == 642 && z == DOOR_Z && y == FLOOR + 3) continue;
+					if (x == 642 && z == DOOR_Z && (y == PRESS_CEIL - 1 || y == PRESS_CEIL - 2 || y == FLOOR + 3)) continue;
 					setReal(l, x, y, z, air);
 				}
 			}
 		}
 		setReal(l, 642, PRESS_CEIL - 1, DOOR_Z, Blocks.IRON_CHAIN.defaultBlockState());
 		setReal(l, 642, PRESS_CEIL - 2, DOOR_Z, Blocks.LANTERN.defaultBlockState().setValue(LanternBlock.HANGING, true));
-		setReal(l, 642, FLOOR + 3, DOOR_Z, Blocks.LIGHT.defaultBlockState().setValue(LightBlock.LEVEL, 11));
+		setReal(l, 642, FLOOR + 3, DOOR_Z, Blocks.LIGHT.defaultBlockState().setValue(LightBlock.LEVEL, 12));
 	}
 
 	/**
-	 * Плавно сдвигает две стальные стены пресса по прогрессу p = 0.0 (у краёв) .. 1.0 (схлопнуты на z = -8.5!)
-	 * через Transformation + интерполяцию И одновременно застраивает тыл реальными стальными блоками!
+	 * Плавно сдвигает две 3D-плиты гидравлического пресса каждый тик (interpolationDuration = 1,
+	 * без вылезающих кубиков железа — физическую коллизию держит серверный clamp по minZ..maxZ!).
 	 */
-	static void updatePressWalls(ServerLevel l, Display.BlockDisplay north, Display.BlockDisplay south, float p) {
+	static void updatePressWalls(ServerLevel l, Display.ItemDisplay north, Display.ItemDisplay south, float p) {
 		float clamped = Math.max(0f, Math.min(1f, p));
-		float shiftN = -0.85f + clamped * 3.35f;
-		float shiftS = 0.85f - clamped * 3.35f;
+		float shiftN = -4.45f + clamped * 3.33f; // передняя броня: -11.85 -> -8.52
+		float shiftS = 4.45f - clamped * 3.33f;  // передняя броня: -5.15  -> -8.48
 		if (north != null && !north.isRemoved()) {
 			north.setTransformationInterpolationDelay(0);
-			north.setTransformationInterpolationDuration(2);
-			north.setTransformation(new Transformation(new Vector3f(0f, 0f, shiftN), null, new Vector3f(7.0f, 5.0f, 1.0f), null));
+			north.setTransformationInterpolationDuration(1);
+			north.setTransformation(new Transformation(new Vector3f(0f, 0f, shiftN),
+					new Quaternionf().rotateY(0f), new Vector3f(7.0f, 5.0f, 2.2f), null));
 		}
 		if (south != null && !south.isRemoved()) {
 			south.setTransformationInterpolationDelay(0);
-			south.setTransformationInterpolationDuration(2);
-			south.setTransformation(new Transformation(new Vector3f(0f, 0f, shiftS), null, new Vector3f(7.0f, 5.0f, 1.0f), null));
-		}
-		int solidLayers = (int) Math.floor(clamped * 3.0f);
-		BlockState iron = Blocks.IRON_BLOCK.defaultBlockState();
-		for (int layer = 0; layer < solidLayers && layer < 3; layer++) {
-			int zn = PRESS_Z0 + layer;
-			int zs = PRESS_Z1 - layer;
-			for (int x = PRESS_X0; x <= PRESS_X1; x++) {
-				for (int y = FLOOR + 1; y <= PRESS_CEIL - 1; y++) {
-					if (!l.getBlockState(new BlockPos(x, y, zn)).is(Blocks.IRON_BLOCK)) setReal(l, x, y, zn, iron);
-					if (!l.getBlockState(new BlockPos(x, y, zs)).is(Blocks.IRON_BLOCK)) setReal(l, x, y, zs, iron);
-				}
-			}
+			south.setTransformationInterpolationDuration(1);
+			south.setTransformation(new Transformation(new Vector3f(0f, 0f, shiftS),
+					new Quaternionf().rotateY((float) Math.PI), new Vector3f(7.0f, 5.0f, 2.2f), null));
 		}
 	}
 }

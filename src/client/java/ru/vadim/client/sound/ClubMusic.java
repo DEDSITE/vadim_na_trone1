@@ -25,7 +25,7 @@ import java.io.InputStream;
  * Плавно вступает при входе в Комнату 6 и плавно стихает, когда Вадим повержен (перед «Выйдет только один»).
  */
 public final class ClubMusic {
-	private static final float BASE_GAIN = 0.22f; // негромко, чтобы не перебивать войсчат друзей!
+	private static final float BASE_GAIN = 0.48f; // плотный клубный фон из колонок (но не перекрикивает войсчат!)
 	private static final double SPK_LX = Room6Arena.CX - 7.5, SPK_RX = Room6Arena.CX + 8.5;
 	private static final double SPK_Y = Room6Arena.FLOOR + 3.5, SPK_Z = Room6Arena.Z0 + 5.5;
 
@@ -96,8 +96,8 @@ public final class ClubMusic {
 		for (double[] s : spks) {
 			double dx = s[0] - px, dy = s[1] - py, dz = s[2] - pz;
 			double dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
-			// Линейное затухание на 38 блоках (слышно во всём зале 37×37, плотнее у сцены!)
-			float att = Mth.clamp(1.0f - (float) (dist / 38.0), 0.16f, 1.0f);
+			// Мягкое затухание на 44 блоках (слышно уверенно по всему клубу, мощнее у сцены!)
+			float att = Mth.clamp(1.0f - (float) (dist / 44.0), 0.34f, 1.0f);
 			att = att * att * 0.65f + att * 0.35f;
 			double horiz = Math.sqrt(dx * dx + dz * dz);
 			double pan = horiz > 0.25 ? Mth.clamp((dx * rx + dz * rz) / horiz, -1.0, 1.0) : 0.0;

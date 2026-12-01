@@ -69,7 +69,7 @@ public final class Room6 {
 
 	static final String TAG = "vadim_r6";
 	private static final String DOOR_BTN = "vadim_r6_door";
-	private static final String START_BTN = "vadim_r6_start";
+	private static final String MIC_BTN_PREFIX = "vadim_r6_mic_";
 
 	private static final List<Entity> live = new ArrayList<>();
 	private static Room6Arena.Spawned spawned;
@@ -84,6 +84,9 @@ public final class Room6 {
 	private static final Map<UUID, Integer> betrayedTimers = new HashMap<>();
 	private static final Map<UUID, String> pendingBanner = new HashMap<>();
 	private static final Map<UUID, Long> lastInteract = new HashMap<>();
+	/** Кто из игроков нажал ПКМ на какой из 3 микрофонных стендов (stand 0..2 -> player UUID). */
+	private static final Map<Integer, UUID> readyMics = new HashMap<>();
+	private static int readyLaunchTicks = 0;
 
 	private Room6() {}
 
@@ -132,9 +135,12 @@ public final class Room6 {
 
 	public static void setup(ServerLevel l) {
 		clearEntities(l);
+		readyMics.clear();
+		readyLaunchTicks = 0;
 		Room6Lights.ensureSpotlights(l);
-		spawned = Room6Arena.spawnAllEntities(l, live, TAG, DOOR_BTN, START_BTN);
+		spawned = Room6Arena.spawnAllEntities(l, live, TAG, DOOR_BTN, MIC_BTN_PREFIX);
 		applyStageVisuals(l);
+		updateMicLabels(l);
 	}
 
 	private static void clearEntities(ServerLevel l) {
@@ -179,21 +185,28 @@ public final class Room6 {
 	// ======================================================================= управление фазами и финалом
 
 	public static void startBattlePreview(ServerLevel l) {
-		Room6Battle.startMatch(l);
+		readyMics.clear();
+		readyLaunchTicks = 0;
+		Room6Battle.startMatch(l, alivePlayers(l));
 	}
 
 	static void setBattlePhase(ServerLevel l) {
 		phase = PHASE_BATTLE;
 		phaseTick = 0;
+		readyLaunchTicks = 0;
 		applyStageVisuals(l);
+		updateMicLabels(l);
 		syncAll(l);
 	}
 
 	static void returnToIdleAfterDefeat(ServerLevel l) {
 		phase = PHASE_IDLE;
 		phaseTick = 0;
+		readyMics.clear();
+		readyLaunchTicks = 0;
 		applyStageVisuals(l);
-		notifyAll(l, "Баттл сброшен — жмите ПКМ по микрофону для реванша!");
+		updateMicLabels(l);
+		notifyAll(l, "Баттл сброшен — вставайте к микрофонам и жмите ПКМ для реванша!");
 		syncAll(l);
 	}
 
@@ -375,15 +388,60 @@ public final class Room6 {
 			if (cm != null && !cm.isRemoved()) cm.setMood(mood);
 		}
 		if (spawned.stageStatus != null && !spawned.stageStatus.isRemoved()) {
+			int needed = Math.max(1, Math.min(3, alivePlayers(l).size()));
 			if (phase == PHASE_IDLE) {
-				spawned.stageStatus.setText(Component.literal("КЛУБ «ТРОН» · БОСС-ФАЙТ\n").withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD)
-						.append(Component.literal("ПКМ по микрофону: начать шоу / тест финала").withStyle(ChatFormatting.AQUA)));
+				if (readyLaunchTicks > 0) {
+					spawned.stageStatus.setText(Component.literal("ВСЕ У МИКРОФОНОВ!\n").withStyle(ChatFormatting.GREEN, ChatFormatting.BOLD)
+							.append(Component.literal("Запускаем баттл против Вадима...").withStyle(ChatFormatting.YELLOW)));
+				} else {
+					spawned.stageStatus.setText(Component.literal("КЛУБ «ТРОН» · РЭП-БАТТЛ (" + readyMics.size() + "/" + needed + ")\n").withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD)
+							.append(Component.literal("Подойдите к микрофонам и нажмите ПКМ!").withStyle(ChatFormatting.AQUA)));
+				}
 			} else if (phase == PHASE_BATTLE) {
-				spawned.stageStatus.setText(Component.literal("ШОУ ИДЁТ · 100 BPM!\n").withStyle(ChatFormatting.AQUA, ChatFormatting.BOLD)
-						.append(Component.literal("ПКМ: победить Вадима и открыть финал").withStyle(ChatFormatting.YELLOW)));
+				spawned.stageStatus.setText(Component.literal("БАТТЛ ИДЁТ · 3 РАУНДА · 99.89 BPM\n").withStyle(ChatFormatting.AQUA, ChatFormatting.BOLD)
+						.append(Component.literal("Говори рифму на 4-ю долю в микрофон!").withStyle(ChatFormatting.YELLOW)));
 			} else {
 				spawned.stageStatus.setText(Component.literal("ВАДИМ ПОВЕРЖЕН\n").withStyle(ChatFormatting.DARK_RED, ChatFormatting.BOLD)
-						.append(Component.literal("Дверь справа от сцены →").withStyle(ChatFormatting.RED)));
+						.append(Component.literal("Дверь справа от сцены → «ВЫЙДЕТ ТОЛЬКО ОДИН»").withStyle(ChatFormatting.RED)));
+			}
+		}
+	}
+
+	/** Обновляет голограммы над всеми 3 микрофонными стендами (свободен / ✓ ГОТОВ / активный MC). */
+	private static void updateMicLabels(ServerLevel l) {
+		if (spawned == null) return;
+		int needed = Math.max(1, Math.min(3, alivePlayers(l).size()));
+		for (int i = 0; i < spawned.micLabels.length; i++) {
+			var lbl = spawned.micLabels[i];
+			if (lbl == null || lbl.isRemoved()) continue;
+			if (phase == PHASE_IDLE) {
+				UUID who = readyMics.get(i);
+				ServerPlayer sp = who != null ? l.getServer().getPlayerList().getPlayer(who) : null;
+				if (sp != null) {
+					lbl.setText(Component.literal("✓ ГОТОВ: " + sp.getName().getString() + "\n").withStyle(ChatFormatting.GREEN, ChatFormatting.BOLD)
+							.append(Component.literal("Готово: " + readyMics.size() + " / " + needed + " (ПКМ — выйти)").withStyle(ChatFormatting.YELLOW)));
+				} else {
+					lbl.setText(Component.literal("МИКРОФОН #" + (i + 1) + "\n").withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD)
+							.append(Component.literal("[ПКМ] Встать к микрофону").withStyle(ChatFormatting.AQUA)));
+				}
+			} else if (phase == PHASE_BATTLE) {
+				UUID who = readyMics.get(i);
+				ServerPlayer sp = who != null ? l.getServer().getPlayerList().getPlayer(who) : null;
+				String nm = sp != null ? sp.getName().getString() : ("MC #" + (i + 1));
+				boolean active = who != null && who.equals(Room6Battle.activeMcUuid());
+				lbl.setText(Component.literal((active ? "★ ЧИТАЕТ: " : "") + nm)
+						.withStyle(active ? ChatFormatting.AQUA : ChatFormatting.GRAY, ChatFormatting.BOLD));
+			} else {
+				lbl.setText(Component.literal(""));
+			}
+		}
+		if (spawned.stageStatus != null && !spawned.stageStatus.isRemoved() && phase == PHASE_IDLE) {
+			if (readyLaunchTicks > 0) {
+				spawned.stageStatus.setText(Component.literal("ВСЕ У МИКРОФОНОВ!\n").withStyle(ChatFormatting.GREEN, ChatFormatting.BOLD)
+						.append(Component.literal("Запускаем баттл против Вадима...").withStyle(ChatFormatting.YELLOW)));
+			} else {
+				spawned.stageStatus.setText(Component.literal("КЛУБ «ТРОН» · РЭП-БАТТЛ (" + readyMics.size() + "/" + needed + ")\n").withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD)
+						.append(Component.literal("Подойдите к микрофонам и нажмите ПКМ!").withStyle(ChatFormatting.AQUA)));
 			}
 		}
 	}
@@ -435,26 +493,29 @@ public final class Room6 {
 			return InteractionResult.SUCCESS;
 		});
 
-		// ПКМ по микрофону-пульту или финальной двери «ВЫЙДЕТ ТОЛЬКО ОДИН»
+		// ПКМ по любому из 3 микрофонных стендов или по финальной двери «ВЫЙДЕТ ТОЛЬКО ОДИН»
 		UseEntityCallback.EVENT.register((player, level, hand, entity, hit) -> {
 			if (level.dimension() != Places.ROOMS || hand != InteractionHand.MAIN_HAND || !in(player)) {
 				return InteractionResult.PASS;
 			}
 			if (level.isClientSide() || !(player instanceof ServerPlayer sp)) return InteractionResult.PASS;
 			boolean isDoor = entity.getTags().contains(DOOR_BTN);
-			boolean isStart = entity.getTags().contains(START_BTN);
-			if (!isDoor && !isStart) return InteractionResult.PASS;
+			int micIdx = -1;
+			for (int i = 0; i < 3; i++) {
+				if (entity.getTags().contains(MIC_BTN_PREFIX + i)) { micIdx = i; break; }
+			}
+			if (!isDoor && micIdx < 0) return InteractionResult.PASS;
 
 			long now = level.getServer().getTickCount();
 			if (now - lastInteract.getOrDefault(sp.getUUID(), -10L) < 8) return InteractionResult.SUCCESS;
 			lastInteract.put(sp.getUUID(), now);
 
 			ServerLevel sl = (ServerLevel) level;
-			if (isStart) {
+			if (micIdx >= 0) {
 				if (phase == PHASE_IDLE) {
-					Room6Battle.startMatch(sl);
+					handleMicStandClick(sl, sp, micIdx);
 				} else if (phase == PHASE_BATTLE) {
-					sp.displayClientMessage(Component.literal("Баттл уже идёт! Первый до 3 баллов побеждает.")
+					sp.displayClientMessage(Component.literal("Баттл уже идёт! Говори целевые рифмы на 4-ю долю!")
 							.withStyle(ChatFormatting.AQUA), true);
 				} else {
 					sp.displayClientMessage(Component.literal("Вадим уже повержен! Смотри на дверь «ВЫЙДЕТ ТОЛЬКО ОДИН» справа.")
@@ -479,6 +540,46 @@ public final class Room6 {
 			}
 			return InteractionResult.PASS;
 		});
+	}
+
+	/** Игрок нажал ПКМ по одному из 3 микрофонных стендов — занимает место, старт при 2/2 (или 3/3)! */
+	private static void handleMicStandClick(ServerLevel l, ServerPlayer sp, int micIdx) {
+		UUID id = sp.getUUID();
+		UUID cur = readyMics.get(micIdx);
+		if (id.equals(cur)) {
+			readyMics.remove(micIdx);
+			readyLaunchTicks = 0;
+			soundOne(sp, SoundEvents.NOTE_BLOCK_BASS.value(), 0.7f);
+			sp.displayClientMessage(Component.literal("Ты отошёл от микрофона #" + (micIdx + 1)).withStyle(ChatFormatting.GRAY), true);
+			updateMicLabels(l);
+			return;
+		}
+		if (cur != null) {
+			ServerPlayer owner = l.getServer().getPlayerList().getPlayer(cur);
+			String nm = owner != null ? owner.getName().getString() : "другим MC";
+			soundOne(sp, SoundEvents.VILLAGER_NO, 0.9f);
+			sp.displayClientMessage(Component.literal("Этот микрофон занят (" + nm + ") — встань к свободному!")
+					.withStyle(ChatFormatting.RED), true);
+			return;
+		}
+		// Освобождаем прежний микрофон этого игрока, если он перешёл на другой
+		readyMics.values().removeIf(id::equals);
+		readyMics.put(micIdx, id);
+		var spot = Room6Arena.PLAYER_SPOTS[micIdx];
+		sp.teleportTo(l, spot.x, spot.y, spot.z, Set.of(), 180f, -6f, true);
+		soundAll(l, SoundEvents.NOTE_BLOCK_PLING.value(), 1.15f + micIdx * 0.15f);
+		l.sendParticles(new DustParticleOptions(0x4ADE80, 1.4f), spot.x, spot.y + 1.2, spot.z - 0.6, 20, 0.35, 0.5, 0.35, 0.04);
+
+		int needed = Math.max(1, Math.min(3, alivePlayers(l).size()));
+		if (readyMics.size() >= needed) {
+			readyLaunchTicks = 28; // 1.4 сек пауза перед стартом шоу!
+			Room6Lights.burstStageFx(l, 35, 22);
+			notifyAll(l, "ВСЕ У МИКРОФОНОВ (" + readyMics.size() + "/" + needed + ")! БАТТЛ ПРОТИВ ВАДИМА!");
+		} else {
+			sp.displayClientMessage(Component.literal("Ты у микрофона #" + (micIdx + 1)
+					+ "! Ждём остальных (" + readyMics.size() + "/" + needed + ")").withStyle(ChatFormatting.GREEN, ChatFormatting.BOLD), true);
+		}
+		updateMicLabels(l);
 	}
 
 	/** Мгновенное предательство ножом в 1 клик: жертве — экран «ВАС ПРЕДАЛИ» и режим спектатора. */
@@ -542,14 +643,54 @@ public final class Room6 {
 
 		phaseTick++;
 
+		// В IDLE чистим вышедших игроков из readyMics, рисуем кольца-подсказки у микрофонов и запускаем баттл, когда все готовы!
+		if (phase == PHASE_IDLE) {
+			boolean changed = readyMics.entrySet().removeIf(e -> {
+				ServerPlayer sp = server.getPlayerList().getPlayer(e.getValue());
+				return sp == null || !in(sp) || sp.isSpectator();
+			});
+			if (changed) {
+				readyLaunchTicks = 0;
+				updateMicLabels(l);
+			}
+			if (now % 10 == 0) {
+				for (int i = 0; i < Room6Arena.PLAYER_SPOTS.length; i++) {
+					var sp = Room6Arena.PLAYER_SPOTS[i];
+					int col = readyMics.containsKey(i) ? 0x4ADE80 : 0x38BDF8;
+					for (int k = 0; k < 6; k++) {
+						double a = (now * 0.08) + k * (Math.PI / 3.0);
+						l.sendParticles(new DustParticleOptions(col, 1.15f),
+								sp.x + Math.cos(a) * 1.15, sp.y + 0.12, sp.z + Math.sin(a) * 1.15, 1, 0, 0, 0, 0);
+					}
+				}
+			}
+			if (readyLaunchTicks > 0) {
+				readyLaunchTicks--;
+				if (readyLaunchTicks == 0) {
+					List<ServerPlayer> ordered = new ArrayList<>();
+					for (int i = 0; i < 3; i++) {
+						UUID uid = readyMics.get(i);
+						if (uid != null) {
+							ServerPlayer sp = server.getPlayerList().getPlayer(uid);
+							if (sp != null && in(sp) && !sp.isSpectator()) ordered.add(sp);
+						}
+					}
+					if (!ordered.isEmpty()) Room6Battle.startMatch(l, ordered);
+				}
+			}
+		}
+
 		// Живое световое шоу StageFX (8 потолочных прожекторов) + пиротехника (холодные искры и CO2)!
 		UUID vadimId = (spawned != null && spawned.vadim != null && !spawned.vadim.isRemoved()) ? spawned.vadim.getUUID() : null;
+		UUID focusMc = (phase == PHASE_BATTLE) ? Room6Battle.activeMcUuid()
+				: (readyMics.isEmpty() ? null : readyMics.values().iterator().next());
 		Room6Lights.tick(l, phase, Room6Battle.subPhase(), Room6Battle.verdictWinner(),
-				finalDoorOpen, Room6Battle.activeMcUuid(), vadimId, now);
+				finalDoorOpen, focusMc, vadimId, now);
 
 		// Атмосферный дым и тик баттла в BATTLE
 		if (phase == PHASE_BATTLE) {
 			Room6Battle.tick(l);
+			if (now % 10 == 0) updateMicLabels(l);
 			if (now % 12 == 0) {
 				l.sendParticles(ParticleTypes.CAMPFIRE_COSY_SMOKE, Room6Arena.CX - 5.5, Room6Arena.FLOOR + 2.2, Room6Arena.Z0 + 7.5, 2, 0.3, 0.1, 0.3, 0.02);
 				l.sendParticles(ParticleTypes.CAMPFIRE_COSY_SMOKE, Room6Arena.CX + 6.5, Room6Arena.FLOOR + 2.2, Room6Arena.Z0 + 7.5, 2, 0.3, 0.1, 0.3, 0.02);
@@ -569,11 +710,11 @@ public final class Room6 {
 			}
 		}
 
-		// Фаза Пресса: плавное сжатие стальных стен 7.5 сек + реальная коллизия + звуки + искры!
+		// Фаза Пресса: ИДЕАЛЬНО ПЛАВНОЕ сжатие гидравлических 3D-стен каждый тик (7.5 сек) + реальная коллизия + звуки + искры!
 		if (phase == PHASE_PRESS) {
 			float t = Math.min(1.0f, phaseTick / (float) PRESS_DURATION);
 			float progress = t * 0.55f + t * t * 0.45f; // ускоряется к концу!
-			if (spawned != null && phaseTick % 2 == 0) {
+			if (spawned != null) {
 				Room6Arena.updatePressWalls(l, spawned.pressWallNorth, spawned.pressWallSouth, progress);
 			}
 			// Звуки гидравлики и скрежета железа

@@ -347,10 +347,10 @@ public final class HubPayloads {
 		@Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
 	}
 
-	/** Комната 6 (9в): синхронизация рэп-баттла 3 MC vs Вадим до 3 баллов + вердикт ИИ-судьи. */
-	public record Room6BattleState(int subPhase, int roundNum, int teamPts, int vadimPts,
+	/** Комната 6 (9в): синхронизация рэп-баттла 2–3 MC vs Вадим (3 раунда, по 4 рифмы, ShowHud + Vosk). */
+	public record Room6BattleState(int subPhase, int roundNum, int maxRounds, int teamPts, int vadimPts,
 			int subTick, int subDuration, int turnIndex, String activeMcName, boolean yourTurn,
-			String rosterText, String rhymesText, String vadimLine,
+			String rosterText, String vadimVerseText, String allRhymesText, String gradesText, float teamAcc,
 			int verdictWinner, String verdictMvp, String verdictWorst, String verdictComment,
 			boolean judgeOnline) implements CustomPacketPayload {
 		public static final Type<Room6BattleState> TYPE = new Type<>(VadimNaTrone.id("room6_battle"));
@@ -358,6 +358,7 @@ public final class HubPayloads {
 				(buf, v) -> {
 					buf.writeVarInt(v.subPhase);
 					buf.writeVarInt(v.roundNum);
+					buf.writeVarInt(v.maxRounds);
 					buf.writeVarInt(v.teamPts);
 					buf.writeVarInt(v.vadimPts);
 					buf.writeVarInt(v.subTick);
@@ -366,8 +367,10 @@ public final class HubPayloads {
 					buf.writeUtf(v.activeMcName, 48);
 					buf.writeBoolean(v.yourTurn);
 					buf.writeUtf(v.rosterText, 192);
-					buf.writeUtf(v.rhymesText, 128);
-					buf.writeUtf(v.vadimLine, 160);
+					buf.writeUtf(v.vadimVerseText, 512);
+					buf.writeUtf(v.allRhymesText, 384);
+					buf.writeUtf(v.gradesText, 128);
+					buf.writeFloat(v.teamAcc);
 					buf.writeVarInt(v.verdictWinner);
 					buf.writeUtf(v.verdictMvp, 48);
 					buf.writeUtf(v.verdictWorst, 48);
@@ -375,10 +378,26 @@ public final class HubPayloads {
 					buf.writeBoolean(v.judgeOnline);
 				},
 				buf -> new Room6BattleState(
-						buf.readVarInt(), buf.readVarInt(), buf.readVarInt(), buf.readVarInt(),
+						buf.readVarInt(), buf.readVarInt(), buf.readVarInt(), buf.readVarInt(), buf.readVarInt(),
 						buf.readVarInt(), buf.readVarInt(), buf.readVarInt(), buf.readUtf(48), buf.readBoolean(),
-						buf.readUtf(192), buf.readUtf(128), buf.readUtf(160),
+						buf.readUtf(192), buf.readUtf(512), buf.readUtf(384), buf.readUtf(128), buf.readFloat(),
 						buf.readVarInt(), buf.readUtf(48), buf.readUtf(48), buf.readUtf(320), buf.readBoolean())
+		);
+		@Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+	}
+
+	/** Комната 6 (9в), клиент → сервер: мгновенная оценка строки от локального Vosk / ритма (1 МИМО, 2 ПРОХЛАДНО, 3 ХОЛОДНО, 4 COLD). */
+	public record Room6LineGrade(int roundNum, int turnIndex, int lineIdx, int grade, String heardWord) implements CustomPacketPayload {
+		public static final Type<Room6LineGrade> TYPE = new Type<>(VadimNaTrone.id("room6_line_grade"));
+		public static final StreamCodec<RegistryFriendlyByteBuf, Room6LineGrade> CODEC = StreamCodec.of(
+				(buf, v) -> {
+					buf.writeVarInt(v.roundNum);
+					buf.writeVarInt(v.turnIndex);
+					buf.writeVarInt(v.lineIdx);
+					buf.writeVarInt(v.grade);
+					buf.writeUtf(v.heardWord, 48);
+				},
+				buf -> new Room6LineGrade(buf.readVarInt(), buf.readVarInt(), buf.readVarInt(), buf.readVarInt(), buf.readUtf(48))
 		);
 		@Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
 	}

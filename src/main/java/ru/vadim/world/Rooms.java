@@ -30,7 +30,7 @@ import java.util.Set;
  * комната 3 «Мини-мир» (Room3.build) и заглушка комнаты 4. Сюда попадают после газа на заводе (ZavodFinal) и при перезаходе после него.
  */
 public final class Rooms {
-	public static final int VERSION = 26;   // 26: комната 6 — концертный редизайн (StageFX фермы + 8 DMX-прожекторов, живой LED-экран, 17 3D-моделей StageCraft, спаркуляры и CO2)
+	public static final int VERSION = 27;   // 27: комната 6 — фикс LED-экрана Вариант C перед стеной, ShowHud + Vosk, 3 микро-стенда (2/2 и 3/3), кровавая надпись выхода, 3D гидравлический пресс и громче музыка
 	public static final String TAG = "vadim_rooms";
 
 	private Rooms() {}

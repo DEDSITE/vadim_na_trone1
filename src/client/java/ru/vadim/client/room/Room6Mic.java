@@ -1,8 +1,10 @@
 package ru.vadim.client.room;
 
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
+import net.minecraft.client.Minecraft;
 import ru.vadim.VadimNaTrone;
 import ru.vadim.net.HubPayloads;
+import ru.vadim.world.Room6Battle;
 
 import javax.sound.sampled.AudioFormat;
 import javax.sound.sampled.AudioSystem;
@@ -13,18 +15,23 @@ import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 /**
- * Запись микрофона игрока во время его хода в рэп-баттле (16 kHz, 16-bit, mono),
- * подсчёт активности речи + попадания в 4 доли бита + сжатие в компактный IMA-ADPCM (~77 КБ на 10 с)
- * для мгновенной отправки на сервер (и далее клиенту ИИ-судье) чанками по 16 КБ.
+ * Запись микрофона игрока во время его хода в рэп-баттле (16 kHz, 16-bit LE mono):
+ * 1. В реальном времени скармливает звук в локальный русский Vosk (Room6Vosk) с ограниченной
+ *    грамматикой из 4 целевых рифм → мгновенно определяет попадания (COLD / ХОЛОДНО / ПРОХЛАДНО / МИМО)
+ *    и шлёт Room6LineGrade на сервер, чтобы весь зал видел оценки и термометр LIVE!
+ * 2. Поддерживает запасной режим клавишей SPACE на 4-ю долю (если микрофон не открылся) и мягкий
+ *    резерв по голосовой активности, если Vosk ещё распаковывается.
+ * 3. Параллельно жмёт запись в IMA-ADPCM (~77 КБ на ход) для опционального ИИ-судьи (/vadimjudge).
  */
 public final class Room6Mic {
 	public static final int RATE = 16000;
 	public static final AudioFormat FORMAT = new AudioFormat(RATE, 16, 1, true, false);
 	private static final int CHUNK_BYTES = 16384;
-	private static final int MAX_SAMPLES = RATE * 14; // страховка: не больше 14 сек на ход
+	private static final int MAX_SAMPLES = RATE * 14;
 
 	private static final int[] INDEX_TABLE = {-1,-1,-1,-1,2,4,6,8,-1,-1,-1,-1,2,4,6,8};
 	private static final int[] STEP_TABLE = {
@@ -38,12 +45,18 @@ public final class Room6Mic {
 	private static volatile boolean recording = false;
 	private static volatile float liveLevel = 0f;
 	private static volatile String lastError = "";
+	private static volatile String lastHeardWord = "";
 	private static int capRound = -1, capTurn = -1;
+	private static String[] capRhymes = new String[0];
+	private static final int[] lineGrades = new int[4];
+	private static final int[] lineVoiced = new int[4];
+	private static final int[] lineFrames = new int[4];
+	private static long turnStartNano = 0L;
+
 	private static final ByteArrayOutputStream pcmBuf = new ByteArrayOutputStream();
 	private static int voicedFrames = 0, totalFrames = 0;
 	private static float rhythmHits = 0f;
 	private static int rhythmChecks = 0;
-	private static int spaceHits = 0, spaceChecks = 0;
 	private static Thread recThread;
 
 	private Room6Mic() {}
@@ -51,6 +64,7 @@ public final class Room6Mic {
 	public static boolean isRecording() { return recording; }
 	public static float level() { return liveLevel; }
 	public static String lastError() { return lastError; }
+	public static String lastHeardWord() { return lastHeardWord; }
 
 	public static List<String> devices() {
 		List<String> out = new ArrayList<>();
@@ -82,49 +96,86 @@ public final class Room6Mic {
 		return l;
 	}
 
-	public static synchronized void startCapture(int roundNum, int turnIndex) {
+	public static synchronized void startCapture(int roundNum, int turnIndex, String[] targetRhymes) {
 		if (recording && capRound == roundNum && capTurn == turnIndex) return;
 		abort();
 		capRound = roundNum;
 		capTurn = turnIndex;
+		capRhymes = targetRhymes != null ? Arrays.copyOf(targetRhymes, 4) : new String[4];
+		Arrays.fill(lineGrades, Room6Battle.GRADE_NONE);
+		Arrays.fill(lineVoiced, 0);
+		Arrays.fill(lineFrames, 0);
+		turnStartNano = System.nanoTime();
 		synchronized (pcmBuf) { pcmBuf.reset(); }
 		voicedFrames = 0;
 		totalFrames = 0;
 		rhythmHits = 0f;
 		rhythmChecks = 0;
-		spaceHits = 0;
-		spaceChecks = 0;
 		liveLevel = 0f;
 		lastError = "";
+		lastHeardWord = "";
 		recording = true;
 		recThread = new Thread(Room6Mic::captureLoop, "vadim-r6-mic");
 		recThread.setDaemon(true);
 		recThread.start();
 	}
 
-	/** Запасной режим без микрофона: игрок жмёт SPACE в 4-ю долю бита. */
+	/** Сколько долей прошло от начала 4-строчного хода (0.0 .. 16.0, 1 строка = 4.0 доли = 2.40 с). */
+	private static double turnBeats() {
+		if (turnStartNano == 0L) return 0.0;
+		double sec = (System.nanoTime() - turnStartNano) / 1_000_000_000.0;
+		return sec / Room6BeatPlayer.SEC_PER_BEAT;
+	}
+
+	/** Запасной режим без микрофона: игрок жмёт SPACE на 4-ю долю строки. */
 	public static void onSpaceTap() {
 		if (!recording) return;
-		double b = Room6BeatPlayer.barBeat(); // цель — 3.0..3.9 (4-я доля!)
-		double dist = Math.min(Math.abs(b - 3.35), Math.abs(b - 3.0));
-		spaceChecks++;
-		if (dist < 0.65) spaceHits++;
+		double tb = turnBeats();
+		int line = Math.max(0, Math.min(3, (int) Math.floor(tb / 4.0)));
+		double inBar = tb - line * 4.0; // цель — 3.0..4.0 (4-я доля!)
+		if (inBar >= 2.55) {
+			int g = (inBar >= 2.95 && inBar <= 3.85) ? Room6Battle.GRADE_GOOD : Room6Battle.GRADE_OK;
+			emitGrade(line, g, capRhymes[line] != null ? capRhymes[line] : "SPACE");
+		}
+	}
+
+	private static synchronized void emitGrade(int lineIdx, int grade, String heard) {
+		if (lineIdx < 0 || lineIdx >= 4) return;
+		if (lineGrades[lineIdx] >= grade && lineGrades[lineIdx] != Room6Battle.GRADE_NONE) return;
+		lineGrades[lineIdx] = grade;
+		final int r = capRound, t = capTurn;
+		final String hw = heard != null ? heard : "";
+		Minecraft.getInstance().execute(() -> Room6BattleClient.onLocalLineGraded(r, t, lineIdx, grade, hw));
 	}
 
 	private static void captureLoop() {
 		TargetDataLine line = null;
+		Room6Vosk.Session vosk = null;
 		try {
+			List<String> targetList = new ArrayList<>();
+			for (String s : capRhymes) if (s != null && !s.isBlank()) targetList.add(s);
+			if (Room6Vosk.isReady() && !targetList.isEmpty()) {
+				vosk = Room6Vosk.openGrammar(targetList);
+			}
 			line = openLine(Room6Judge.micName());
 			line.start();
-			byte[] frame = new byte[1024]; // 512 сэмплов = 32 мс
+
+			byte[] frame = new byte[1024]; // 512 сэмплов = 32 мс @ 16 kHz
 			float prevRms = 0f;
+			int prevLine = 0;
+
 			while (recording) {
 				int n = line.read(frame, 0, frame.length);
 				if (n <= 0) continue;
 				synchronized (pcmBuf) {
 					if (pcmBuf.size() < MAX_SAMPLES * 2) pcmBuf.write(frame, 0, n);
 				}
-				// RMS громкости и простой onset-детектор попадания в доли бита
+
+				double tb = turnBeats();
+				int curLine = Math.max(0, Math.min(3, (int) Math.floor(tb / 4.0)));
+				double inBar = tb - curLine * 4.0;
+
+				// RMS громкости и учёт голоса по каждой строке
 				double sumSq = 0;
 				int samples = n / 2;
 				for (int i = 0; i < samples; i++) {
@@ -136,27 +187,82 @@ public final class Room6Mic {
 				float rms = (float) Math.sqrt(sumSq / Math.max(1, samples)) / 32768.0f;
 				liveLevel = Math.min(1.0f, rms * 5.2f);
 				totalFrames++;
-				if (rms > 0.018f) voicedFrames++;
-				// Всплеск слога: проверяем, близко ли к доле бита
+				lineFrames[curLine]++;
+				if (rms > 0.018f) {
+					voicedFrames++;
+					lineVoiced[curLine]++;
+				}
 				if (rms > 0.032f && rms > prevRms * 1.35f) {
-					double b = Room6BeatPlayer.barBeat();
-					double nearBeat = Math.abs(b - Math.round(b));
+					double nearBeat = Math.abs(inBar - Math.round(inBar));
 					rhythmChecks++;
-					if (nearBeat < 0.28) rhythmHits += 1.0f;
-					else if (nearBeat < 0.42) rhythmHits += 0.5f;
+					if (nearBeat < 0.30) rhythmHits += 1.0f;
+					else if (nearBeat < 0.44) rhythmHits += 0.5f;
 				}
 				prevRms = rms;
+
+				// 1. Кормим локальный русский Vosk в реальном времени!
+				if (vosk != null) {
+					List<String> heard = vosk.feed(frame, n);
+					for (String w : heard) {
+						lastHeardWord = w;
+						matchHeardWord(w, curLine, inBar);
+					}
+				}
+
+				// 2. Если строка закончилась (и прошло 0.5 доли форы на задержку Vosk), закрываем предыдущую строку
+				if (curLine > prevLine && inBar > 0.55) {
+					finalizeMissedLine(prevLine, vosk != null);
+					prevLine = curLine;
+				}
+			}
+
+			// Дочитываем хвост распознавания Vosk в самом конце 4-й строки
+			if (vosk != null) {
+				for (String w : vosk.flush()) {
+					lastHeardWord = w;
+					matchHeardWord(w, 3, 3.6);
+				}
+			}
+			for (int i = 0; i < 4; i++) {
+				finalizeMissedLine(i, vosk != null);
 			}
 		} catch (Throwable t) {
 			lastError = t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName();
 			VadimNaTrone.LOG.warn("[room6] Микрофон не открылся ({}): работает запасной режим SPACE", lastError);
 		} finally {
+			if (vosk != null) try { vosk.close(); } catch (Throwable ignored) {}
 			if (line != null) try { line.stop(); line.close(); } catch (Throwable ignored) {}
 			liveLevel = 0f;
 		}
 	}
 
-	/** Завершает запись хода, жмёт в IMA-ADPCM и отправляет чанками на сервер. */
+	private static void matchHeardWord(String w, int curLine, double inBar) {
+		// Сначала проверяем текущую строку
+		if (curLine >= 0 && curLine < 4 && capRhymes[curLine] != null
+				&& Room6Vosk.matchesRhyme(w, capRhymes[curLine])) {
+			int g = inBar >= 2.25 ? Room6Battle.GRADE_COLD
+					: (inBar >= 1.15 ? Room6Battle.GRADE_GOOD : Room6Battle.GRADE_OK);
+			emitGrade(curLine, g, w);
+			return;
+		}
+		// Если только что перешли на следующую строку (0.0..0.9 доли форы — Vosk выдал слово с задержкой 250 мс!)
+		if (curLine > 0 && inBar < 0.95 && lineGrades[curLine - 1] == Room6Battle.GRADE_NONE
+				&& capRhymes[curLine - 1] != null && Room6Vosk.matchesRhyme(w, capRhymes[curLine - 1])) {
+			emitGrade(curLine - 1, Room6Battle.GRADE_COLD, w);
+		}
+	}
+
+	private static void finalizeMissedLine(int idx, boolean hadVosk) {
+		if (idx < 0 || idx >= 4 || lineGrades[idx] != Room6Battle.GRADE_NONE) return;
+		float ratio = lineFrames[idx] > 0 ? (float) lineVoiced[idx] / lineFrames[idx] : 0f;
+		if (!hadVosk && ratio >= 0.30f) {
+			// Если Vosk ещё грузится, но игрок уверенно читал в микрофон — даём справедливое ПРОХЛАДНО/ХОЛОДНО
+			emitGrade(idx, ratio >= 0.55f ? Room6Battle.GRADE_GOOD : Room6Battle.GRADE_OK, "");
+		} else {
+			emitGrade(idx, Room6Battle.GRADE_MISS, "");
+		}
+	}
+
 	public static synchronized void finishAndSend() {
 		if (!recording) return;
 		recording = false;
@@ -164,19 +270,11 @@ public final class Room6Mic {
 		Thread th = recThread;
 		recThread = null;
 		new Thread(() -> {
-			if (th != null) try { th.join(250); } catch (InterruptedException ignored) {}
+			if (th != null) try { th.join(350); } catch (InterruptedException ignored) {}
 			byte[] raw;
 			synchronized (pcmBuf) { raw = pcmBuf.toByteArray(); pcmBuf.reset(); }
 			float speech = totalFrames > 0 ? Math.min(1.0f, (float) voicedFrames / totalFrames) : 0f;
-			float rhythm;
-			if (rhythmChecks >= 3) {
-				rhythm = Math.min(100f, (rhythmHits / rhythmChecks) * 100f);
-			} else if (spaceChecks > 0) {
-				speech = Math.max(speech, Math.min(1.0f, spaceChecks / 4.0f));
-				rhythm = Math.min(100f, (spaceHits / (float) Math.max(1, spaceChecks)) * 100f);
-			} else {
-				rhythm = speech > 0.1f ? 52f : 0f;
-			}
+			float rhythm = rhythmChecks >= 3 ? Math.min(100f, (rhythmHits / rhythmChecks) * 100f) : (speech > 0.1f ? 55f : 0f);
 			byte[] adpcm = encodeAdpcm(raw);
 			int totalChunks = Math.max(1, (adpcm.length + CHUNK_BYTES - 1) / CHUNK_BYTES);
 			for (int i = 0; i < totalChunks; i++) {
@@ -186,7 +284,7 @@ public final class Room6Mic {
 				if (len > 0) System.arraycopy(adpcm, off, slice, 0, len);
 				final int idx = i;
 				final float fSpeech = speech, fRhythm = rhythm;
-				net.minecraft.client.Minecraft.getInstance().execute(() -> {
+				Minecraft.getInstance().execute(() -> {
 					if (ClientPlayNetworking.canSend(HubPayloads.Room6AudioChunk.TYPE)) {
 						ClientPlayNetworking.send(new HubPayloads.Room6AudioChunk(r, t, idx, totalChunks, fSpeech, fRhythm, slice));
 					}
@@ -235,7 +333,7 @@ public final class Room6Mic {
 		return out;
 	}
 
-	/** Декодирует IMA-ADPCM обратно в стандартный 16 kHz mono WAV (для Groq Whisper и Gemini!). */
+	/** Декодирует IMA-ADPCM обратно в стандартный 16 kHz mono WAV (для опционального ИИ-судьи). */
 	public static byte[] adpcmToWav(byte[] adpcm, int sampleRate) {
 		int samples = adpcm.length * 2;
 		int dataLen = samples * 2;
@@ -244,8 +342,8 @@ public final class Room6Mic {
 		bb.putInt(36 + dataLen);
 		bb.put(new byte[]{'W','A','V','E','f','m','t',' '});
 		bb.putInt(16);
-		bb.putShort((short) 1); // PCM
-		bb.putShort((short) 1); // mono
+		bb.putShort((short) 1);
+		bb.putShort((short) 1);
 		bb.putInt(sampleRate);
 		bb.putInt(sampleRate * 2);
 		bb.putShort((short) 2);
