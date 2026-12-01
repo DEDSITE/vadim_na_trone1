@@ -1,0 +1,75 @@
+{
+ "ambientocclusion": false,
+ "textures": {
+  "top": "vadim_na_trone:item/r6_sc/pro_console_top",
+  "screen": "vadim_na_trone:item/r6_sc/console_screen",
+  "side": "vadim_na_trone:item/r6_sc/rack_side",
+  "particle": "#side"
+ },
+ "elements": [
+  {
+   "from": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "to": [
+    16.0,
+    5.0,
+    16.0
+   ],
+   "faces": {
+    "north": {
+     "texture": "#side"
+    },
+    "south": {
+     "texture": "#side"
+    },
+    "east": {
+     "texture": "#side"
+    },
+    "west": {
+     "texture": "#side"
+    },
+    "up": {
+     "texture": "#top"
+    },
+    "down": {
+     "texture": "#side"
+    }
+   }
+  },
+  {
+   "from": [
+    0.0,
+    5.0,
+    11.0
+   ],
+   "to": [
+    16.0,
+    13.0,
+    13.0
+   ],
+   "faces": {
+    "north": {
+     "texture": "#screen"
+    },
+    "south": {
+     "texture": "#side"
+    },
+    "east": {
+     "texture": "#side"
+    },
+    "west": {
+     "texture": "#side"
+    },
+    "up": {
+     "texture": "#side"
+    },
+    "down": {
+     "texture": "#side"
+    }
+   }
+  }
+ ]
+}

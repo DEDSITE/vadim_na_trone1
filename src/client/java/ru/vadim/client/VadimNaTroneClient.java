@@ -39,9 +39,11 @@ public class VadimNaTroneClient implements ClientModInitializer {
 	public void onInitializeClient() {
 		HorrorPost.init();
 		WorldRenderEvents.END_MAIN.register(ctx -> FlashlightLights.captureDepth());
-		// мультик Вадима на мониторе комнаты 1 (этап 4б)
+		// мультик Вадима на мониторе комнаты 1 (этап 4б) + живой концертный LED-экран комнаты 6!
 		WorldRenderEvents.AFTER_ENTITIES.register(ru.vadim.client.room.Room1Video::render);
+		WorldRenderEvents.AFTER_ENTITIES.register(ru.vadim.client.room.Room6LedScreen::render);
 		ClientTickEvents.END_CLIENT_TICK.register(ru.vadim.client.room.Room1Video::tick);
+		ClientTickEvents.END_CLIENT_TICK.register(ru.vadim.client.room.Room6LedScreen::tick);
 		ParticleFactoryRegistry.getInstance().register(ModParticles.DUST, DustMoteParticle.Provider::new);
 
 		EntityRendererRegistry.register(ModEntities.BARMAN, BarmanRenderer::new);

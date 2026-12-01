@@ -1,0 +1,82 @@
+{
+ "ambientocclusion": false,
+ "textures": {
+  "f": "vadim_na_trone:item/r6_sc/co2_front",
+  "b": "vadim_na_trone:item/r6_sc/matte_black",
+  "r": "vadim_na_trone:item/r6_sc/rigging_steel",
+  "d": "vadim_na_trone:item/r6_sc/dmx_merger_front",
+  "particle": "#b"
+ },
+ "elements": [
+  {
+   "from": [
+    5.0,
+    0.0,
+    5.0
+   ],
+   "to": [
+    11.0,
+    10.0,
+    11.0
+   ],
+   "faces": {
+    "north": {
+     "texture": "#f",
+     "uv": [
+      0,
+      0,
+      16,
+      16
+     ]
+    },
+    "south": {
+     "texture": "#b"
+    },
+    "east": {
+     "texture": "#b"
+    },
+    "west": {
+     "texture": "#b"
+    },
+    "up": {
+     "texture": "#b"
+    },
+    "down": {
+     "texture": "#b"
+    }
+   }
+  },
+  {
+   "from": [
+    6.0,
+    0.0,
+    11.0
+   ],
+   "to": [
+    10.0,
+    4.0,
+    11.5
+   ],
+   "faces": {
+    "north": {
+     "texture": "#d"
+    },
+    "south": {
+     "texture": "#d"
+    },
+    "east": {
+     "texture": "#d"
+    },
+    "west": {
+     "texture": "#d"
+    },
+    "up": {
+     "texture": "#d"
+    },
+    "down": {
+     "texture": "#d"
+    }
+   }
+  }
+ ]
+}

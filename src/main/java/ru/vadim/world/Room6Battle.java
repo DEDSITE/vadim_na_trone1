@@ -157,6 +157,10 @@ public final class Room6Battle {
 
 	public static boolean isActive() { return subPhase != SUB_NONE; }
 	public static int subPhase() { return subPhase; }
+	public static int verdictWinner() { return verdictWinner; }
+	public static UUID activeMcUuid() {
+		return (subPhase == SUB_PLAYER_TURN && turnIndex >= 0 && turnIndex < rosterIds.size()) ? rosterIds.get(turnIndex) : null;
+	}
 	public static boolean hasOnlineJudge(MinecraftServer server) {
 		judgeClients.keySet().removeIf(id -> server.getPlayerList().getPlayer(id) == null);
 		return !judgeClients.isEmpty();
@@ -227,6 +231,7 @@ public final class Room6Battle {
 			alive.get(i).teleportTo(l, sp.x, sp.y, sp.z, java.util.Set.of(), 180f, -6f, true);
 		}
 		Room6.setBattlePhase(l);
+		Room6Lights.burstStageFx(l, 45, 30);
 		startNextRound(l);
 	}
 
@@ -288,6 +293,7 @@ public final class Room6Battle {
 					subDuration = VADIM_TICKS;
 					int pose = teamPts >= 2 ? VadimBossEntity.POSE_RAGE : VadimBossEntity.POSE_RAP;
 					Room6.setBossAndCrowd(pose, CrowdMemberEntity.MOOD_HYPE);
+					Room6Lights.burstStageFx(l, 24, 24);
 					showVadimBubble(l, currentVadimVerse[0]);
 					Room6.soundAllPublic(l, SoundEvents.NOTE_BLOCK_BASEDRUM.value(), 0.9f);
 					syncAll(l);
@@ -479,6 +485,7 @@ public final class Room6Battle {
 			teamPts++;
 			verdictComment = comment;
 			Room6.setBossAndCrowd(VadimBossEntity.POSE_IDLE, CrowdMemberEntity.MOOD_HYPE);
+			Room6Lights.burstStageFx(l, 70, 45);
 			l.sendParticles(ParticleTypes.TOTEM_OF_UNDYING, Room6Arena.CX + 0.5, Room6Arena.FLOOR + 3.5, Room6Arena.CZ + 2.5, 45, 3.5, 1.5, 2.5, 0.2);
 			Room6.soundAllPublic(l, ModSounds.ROOM6_BOOM, 1.1f);
 			Room6.soundAllPublic(l, SoundEvents.PLAYER_LEVELUP, 1.15f);
@@ -487,6 +494,7 @@ public final class Room6Battle {
 			failCounts.merge(verdictWorst, 1, Integer::sum);
 			verdictComment = (roast != null && !roast.isEmpty()) ? roast : comment;
 			Room6.setBossAndCrowd(VadimBossEntity.POSE_RAGE, CrowdMemberEntity.MOOD_STILL);
+			Room6Lights.burstStageFx(l, 0, 30);
 			l.sendParticles(new DustParticleOptions(0xDC2626, 1.8f), Room6Arena.VADIM_POS.x, Room6Arena.VADIM_POS.y + 1.5, Room6Arena.VADIM_POS.z, 35, 1.5, 1.0, 1.5, 0.08);
 			Room6.soundAllPublic(l, ModSounds.ROOM6_BOOM, 0.85f);
 			Room6.soundAllPublic(l, SoundEvents.VILLAGER_NO, 0.75f);

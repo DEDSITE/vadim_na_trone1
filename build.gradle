@@ -76,6 +76,9 @@ dependencies {
 	// MineVegas Casino (Fabric 1.21.11 — 7 анимированных 3D-игр, люкс-декор, 6 джаз-треков, MIT)
 	modImplementation files("libs/minevegas-casino-fabric-1.21.11-1.1.2.jar")
 	friendsDeps files("libs/minevegas-casino-fabric-1.21.11-1.1.2.jar")
+	// StageFX (Fabric 1.21.11 — настоящие вращающиеся потолочные прожекторы Moving Head с объёмными лучами и фермами, MIT)
+	modImplementation files("libs/stagefx-1.7.0-1.21.11.jar")
+	friendsDeps files("libs/stagefx-1.7.0-1.21.11.jar")
 
 	// В среде разработки Loom не распаковывает моды, вложенные внутрь других модов (jar-in-jar).
 	// Кладём их отдельно: Kirin (выше) — для Presence Footsteps, TRansition/TRender — для Not Enough Animations.

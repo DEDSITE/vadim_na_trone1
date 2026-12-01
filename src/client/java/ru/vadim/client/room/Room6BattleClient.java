@@ -58,6 +58,12 @@ public final class Room6BattleClient {
 
 	private Room6BattleClient() {}
 
+	public static int subPhase() { return subPhase; }
+	public static int roundNum() { return roundNum; }
+	public static int teamPts() { return teamPts; }
+	public static int vadimPts() { return vadimPts; }
+	public static String activeMcName() { return activeMcName; }
+
 	public static void init() {
 		Room6Judge.load();
 		// При входе на любой сервер (не важно, кто хост!) сообщаем, настроен ли у нас ИИ-судья

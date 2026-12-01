@@ -132,6 +132,7 @@ public final class Room6 {
 
 	public static void setup(ServerLevel l) {
 		clearEntities(l);
+		Room6Lights.ensureSpotlights(l);
 		spawned = Room6Arena.spawnAllEntities(l, live, TAG, DOOR_BTN, START_BTN);
 		applyStageVisuals(l);
 	}
@@ -540,6 +541,11 @@ public final class Room6 {
 		}
 
 		phaseTick++;
+
+		// Живое световое шоу StageFX (8 потолочных прожекторов) + пиротехника (холодные искры и CO2)!
+		UUID vadimId = (spawned != null && spawned.vadim != null && !spawned.vadim.isRemoved()) ? spawned.vadim.getUUID() : null;
+		Room6Lights.tick(l, phase, Room6Battle.subPhase(), Room6Battle.verdictWinner(),
+				finalDoorOpen, Room6Battle.activeMcUuid(), vadimId, now);
 
 		// Атмосферный дым и тик баттла в BATTLE
 		if (phase == PHASE_BATTLE) {
