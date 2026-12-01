@@ -639,16 +639,18 @@ public final class Room6BattleClient {
 		}
 		double scrollRow = activeIdx + scrollOffset;
 
-		// Адаптивный масштаб сетки (чтобы НИКОГДА не налезала на термометр даже при GUI Scale 4!)
+		// Адаптивный масштаб сетки по ширине И высоте (чтобы НЕ перекрывала MC Вадима и термометр!)
 		int availW = Math.max(220, thermoLeft - 24);
-		float gridScale = Math.min(1.0f, availW / (float) (GRID_W + 16));
 		int visibleRows = 5;
 		int gridH = visibleRows * ROW_STEP - 3; // 102 px
+		float scaleW = availW / (float) (GRID_W + 16);
+		float scaleH = Math.max(0.62f, (h * 0.42f) / (float) (gridH + 22));
+		float gridScale = Math.min(1.0f, Math.min(scaleW, scaleH));
 		int screenGridW = Math.round(GRID_W * gridScale);
 		int screenGridH = Math.round(gridH * gridScale);
 
 		int gxScreen = Math.max(10, Math.min((w - screenGridW) / 2, thermoLeft - screenGridW - 14));
-		int gyScreen = h - botBar - screenGridH - 22;
+		int gyScreen = h - botBar - screenGridH - 18;
 
 		g.pose().pushMatrix();
 		g.pose().translate(gxScreen, gyScreen);
@@ -658,12 +660,8 @@ public final class Room6BattleClient {
 		g.fill(-6, -6, GRID_W + 6, gridH + 6, COL_EDGE);
 		g.fill(-5, -5, GRID_W + 5, gridH + 5, COL_PANEL);
 
-		// Включаем scissor ровно по области сетки (в экранных координатах!)
-		int scL = Math.round(gxScreen - 8 * gridScale);
-		int scT = Math.round(gyScreen - 4 * gridScale);
-		int scR = Math.round(gxScreen + (GRID_W + 84) * gridScale);
-		int scB = Math.round(gyScreen + (gridH + 4) * gridScale);
-		g.enableScissor(scL, scT, scR, scB);
+		// В 1.21.11 GuiGraphics.enableScissor САМ применяет текущую матрицу pose() — передаём ЛОКАЛЬНЫЕ координаты!
+		g.enableScissor(-8, -4, GRID_W + 84, gridH + 4);
 
 		int baseRow = (int) Math.floor(scrollRow);
 		for (int r = baseRow; r <= baseRow + visibleRows; r++) {

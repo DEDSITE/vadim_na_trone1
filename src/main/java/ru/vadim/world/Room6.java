@@ -157,16 +157,36 @@ public final class Room6 {
 		return true;
 	}
 
-	/** Проверяет, что живы и Вадим, и все 3 микрофонные стойки + кнопки ПКМ + голограммы (а не только shouldBeSaved=false мобы!). */
+	/** Проверяет, что живы Вадим, статус сцены и все 3 подписи микрофонов (стойки — постоянные твёрдые блоки!). */
 	private static boolean isSpawnedHealthy() {
 		if (spawned == null || spawned.vadim == null || spawned.vadim.isRemoved()) return false;
 		if (spawned.stageStatus == null || spawned.stageStatus.isRemoved()) return false;
 		for (int i = 0; i < 3; i++) {
-			if (spawned.micStands[i] == null || spawned.micStands[i].isRemoved()) return false;
-			if (spawned.micButtons[i] == null || spawned.micButtons[i].isRemoved()) return false;
 			if (spawned.micLabels[i] == null || spawned.micLabels[i].isRemoved()) return false;
 		}
 		return true;
+	}
+
+	/** Прямой ПКМ по твёрдому блоку ModBlocks.MIC_STAND (слоты 0..2 = микрофоны игроков, 3 = микрофон Вадима). */
+	public static void onMicStandBlockUse(ServerLevel sl, ServerPlayer sp, int micIdx) {
+		if (!in(sp)) return;
+		long now = sl.getServer().getTickCount();
+		if (now - lastInteract.getOrDefault(sp.getUUID(), -10L) < 8) return;
+		lastInteract.put(sp.getUUID(), now);
+		if (micIdx >= 3) {
+			sp.displayClientMessage(Component.literal("Это микрофон МС Вадима! Встань к одному из 3 микрофонов в ринге.")
+					.withStyle(ChatFormatting.GOLD), true);
+			return;
+		}
+		if (phase == PHASE_IDLE) {
+			handleMicStandClick(sl, sp, micIdx);
+		} else if (phase == PHASE_BATTLE) {
+			sp.displayClientMessage(Component.literal("Баттл уже идёт! Говори целевые рифмы на 4-ю долю!")
+					.withStyle(ChatFormatting.AQUA), true);
+		} else {
+			sp.displayClientMessage(Component.literal("Вадим уже повержен! Смотри на дверь «ВЫЙДЕТ ТОЛЬКО ОДИН» справа.")
+					.withStyle(ChatFormatting.RED), true);
+		}
 	}
 
 	public static void setup(ServerLevel l) {
@@ -433,6 +453,7 @@ public final class Room6 {
 		if (spawned.stageStatus != null && !spawned.stageStatus.isRemoved()) {
 			int needed = Math.max(1, Math.min(3, alivePlayers(l).size()));
 			if (phase == PHASE_IDLE) {
+				spawned.stageStatus.setBackgroundColor(0xAA12080E);
 				if (readyLaunchTicks > 0) {
 					spawned.stageStatus.setText(Component.literal("ВСЕ У МИКРОФОНОВ!\n").withStyle(ChatFormatting.GREEN, ChatFormatting.BOLD)
 							.append(Component.literal("Запускаем баттл против Вадима...").withStyle(ChatFormatting.YELLOW)));
@@ -441,9 +462,11 @@ public final class Room6 {
 							.append(Component.literal("ПКМ по микрофону — играть · [K] — настройка микрофона").withStyle(ChatFormatting.AQUA)));
 				}
 			} else if (phase == PHASE_BATTLE) {
-				spawned.stageStatus.setText(Component.literal("БАТТЛ ИДЁТ · 3 РАУНДА · " + Room6Battle.currentBeatLabel() + "\n").withStyle(ChatFormatting.AQUA, ChatFormatting.BOLD)
-						.append(Component.literal("Говори рифму на 4-ю долю в микрофон!").withStyle(ChatFormatting.YELLOW)));
+				// Во время баттла убираем висящие голограммы, чтобы не перекрывать Вадима и сцену (всё есть в ShowHud!)
+				spawned.stageStatus.setBackgroundColor(0);
+				spawned.stageStatus.setText(Component.literal(""));
 			} else {
+				spawned.stageStatus.setBackgroundColor(0xAA12080E);
 				spawned.stageStatus.setText(Component.literal("ВАДИМ ПОВЕРЖЕН\n").withStyle(ChatFormatting.DARK_RED, ChatFormatting.BOLD)
 						.append(Component.literal("Дверь справа от сцены → «ВЫЙДЕТ ТОЛЬКО ОДИН»").withStyle(ChatFormatting.RED)));
 			}
@@ -458,6 +481,7 @@ public final class Room6 {
 			var lbl = spawned.micLabels[i];
 			if (lbl == null || lbl.isRemoved()) continue;
 			if (phase == PHASE_IDLE) {
+				lbl.setBackgroundColor(0xAA12080E);
 				UUID who = readyMics.get(i);
 				ServerPlayer sp = who != null ? l.getServer().getPlayerList().getPlayer(who) : null;
 				if (sp != null) {
@@ -465,20 +489,16 @@ public final class Room6 {
 							.append(Component.literal("Готово: " + readyMics.size() + " / " + needed + " (ПКМ — выйти)").withStyle(ChatFormatting.YELLOW)));
 				} else {
 					lbl.setText(Component.literal("МИКРОФОН #" + (i + 1) + "\n").withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD)
-							.append(Component.literal("[ПКМ] Встать к микрофону").withStyle(ChatFormatting.AQUA)));
+							.append(Component.literal("[ПКМ по стойке] Играть").withStyle(ChatFormatting.AQUA)));
 				}
-			} else if (phase == PHASE_BATTLE) {
-				UUID who = readyMics.get(i);
-				ServerPlayer sp = who != null ? l.getServer().getPlayerList().getPlayer(who) : null;
-				String nm = sp != null ? sp.getName().getString() : ("MC #" + (i + 1));
-				boolean active = who != null && who.equals(Room6Battle.activeMcUuid());
-				lbl.setText(Component.literal((active ? "★ ЧИТАЕТ: " : "") + nm)
-						.withStyle(active ? ChatFormatting.AQUA : ChatFormatting.GRAY, ChatFormatting.BOLD));
 			} else {
+				// Во время баттла и финала прячем висящие таблички над стойками, чтобы сцена и Вадим были идеально видны!
+				lbl.setBackgroundColor(0);
 				lbl.setText(Component.literal(""));
 			}
 		}
 		if (spawned.stageStatus != null && !spawned.stageStatus.isRemoved() && phase == PHASE_IDLE) {
+			spawned.stageStatus.setBackgroundColor(0xAA12080E);
 			if (readyLaunchTicks > 0) {
 				spawned.stageStatus.setText(Component.literal("ВСЕ У МИКРОФОНОВ!\n").withStyle(ChatFormatting.GREEN, ChatFormatting.BOLD)
 						.append(Component.literal("Запускаем баттл против Вадима...").withStyle(ChatFormatting.YELLOW)));

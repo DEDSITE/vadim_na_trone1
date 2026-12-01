@@ -1,6 +1,1 @@
-{
-  "model": {
-    "type": "minecraft:model",
-    "model": "vadim_na_trone:item/r6/mic_stand"
-  }
-}
+{"model": {"type": "minecraft:model", "model": "vadim_na_trone:block/room6_mic_stand"}}

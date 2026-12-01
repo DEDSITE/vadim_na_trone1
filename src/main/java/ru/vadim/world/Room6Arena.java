@@ -61,12 +61,19 @@ public final class Room6Arena {
 	public static final int PRESS_CEIL = 69;
 
 	public static final Vec3 SPAWN = new Vec3(CX + 0.5, FLOOR + 1.0, Z1 - 2.5);
-	public static final Vec3[] PLAYER_SPOTS = {
-			new Vec3(CX - 4.0 + 0.5, FLOOR + 1.0, CZ + 2.5),
-			new Vec3(CX + 0.5, FLOOR + 1.0, CZ + 4.5),
-			new Vec3(CX + 4.0 + 0.5, FLOOR + 1.0, CZ + 2.5)
+	/** Блоковые координаты 3 твёрдых стоек микрофонов игроков (на северном краю каждого светящегося круга). */
+	public static final int[][] MIC_BLOCKS = {
+			{CX - 4, CZ + 1},
+			{CX, CZ + 3},
+			{CX + 4, CZ + 1}
 	};
-	public static final Vec3 VADIM_POS = new Vec3(CX + 0.5, FLOOR + 3.0, Z0 + 6.3);
+	/** Точки стояния игроков — ровно по центру светящегося круга, в 1.05 блока ПОЗАДИ стойки (без клиппинга!). */
+	public static final Vec3[] PLAYER_SPOTS = {
+			new Vec3(CX - 4.0 + 0.5, FLOOR + 1.0, CZ + 2.55),
+			new Vec3(CX + 0.5, FLOOR + 1.0, CZ + 4.55),
+			new Vec3(CX + 4.0 + 0.5, FLOOR + 1.0, CZ + 2.55)
+	};
+	public static final Vec3 VADIM_POS = new Vec3(CX + 0.5, FLOOR + 3.0, Z0 + 5.55);
 	public static final Vec3 PRESS_CENTER = new Vec3(642.5, FLOOR + 1.0, -8.5);
 
 	private Room6Arena() {}
@@ -289,9 +296,10 @@ public final class Room6Arena {
 		set(l, X1 - 4, CEIL - 1, CZ + 6, goldChain);
 		set(l, X1 - 4, CEIL - 2, CZ + 6, ironChandelier);
 
-		// 5. ЦЕНТРАЛЬНЫЙ БАТТЛ-РИНГ: 3 СВЕТЯЩИХСЯ КРУГА ДЛЯ ИГРОКОВ
+		// 5. ЦЕНТРАЛЬНЫЙ БАТТЛ-РИНГ: 3 СВЕТЯЩИХСЯ КРУГА, ТВЁРДЫЕ БЛОКИ МИКРОФОНОВ И СИЛОВОЙ ЗАБОР ФАН-ЗОНЫ!
 		int[][] spots3 = {{CX - 4, CZ + 2}, {CX, CZ + 4}, {CX + 4, CZ + 2}};
-		for (int[] sp : spots3) {
+		for (int i = 0; i < spots3.length; i++) {
+			int[] sp = spots3[i];
 			for (int dx = -1; dx <= 1; dx++) {
 				for (int dz = -1; dz <= 1; dz++) {
 					boolean center = dx == 0 && dz == 0;
@@ -300,6 +308,34 @@ public final class Room6Arena {
 				}
 			}
 			set(l, sp[0], FLOOR + 3, sp[1], Blocks.LIGHT.defaultBlockState().setValue(LightBlock.LEVEL, 10));
+			// Твёрдая стойка микрофона игрока (ModBlocks.MIC_STAND, slot 0..2, лицом на ЮГ к игроку — нельзя пройти сквозь!)
+			setReal(l, MIC_BLOCKS[i][0], FLOOR + 1, MIC_BLOCKS[i][1],
+					ru.vadim.block.ModBlocks.MIC_STAND.defaultBlockState()
+							.setValue(ru.vadim.block.ModBlocks.Facing.FACING, Direction.SOUTH)
+							.setValue(ru.vadim.block.ModBlocks.MIC_SLOT, i));
+		}
+		// Твёрдый микрофон МС Вадима на верхнем подиуме сцены (slot 3, лицом на СЕВЕР к Вадиму)
+		setReal(l, CX, FLOOR + 3, Z0 + 6,
+				ru.vadim.block.ModBlocks.MIC_STAND.defaultBlockState()
+						.setValue(ru.vadim.block.ModBlocks.Facing.FACING, Direction.NORTH)
+						.setValue(ru.vadim.block.ModBlocks.MIC_SLOT, 3));
+
+		// Настоящий твёрдый забор фан-зоны (ModBlocks.CROWD_BARRIER, 1.5 блока коллизии — сквозь него к толпе не пройти!)
+		BlockState barWest = ru.vadim.block.ModBlocks.CROWD_BARRIER.defaultBlockState()
+				.setValue(ru.vadim.block.ModBlocks.Facing.FACING, Direction.EAST);
+		BlockState barEast = ru.vadim.block.ModBlocks.CROWD_BARRIER.defaultBlockState()
+				.setValue(ru.vadim.block.ModBlocks.Facing.FACING, Direction.WEST);
+		BlockState barSouth = ru.vadim.block.ModBlocks.CROWD_BARRIER.defaultBlockState()
+				.setValue(ru.vadim.block.ModBlocks.Facing.FACING, Direction.NORTH);
+		for (int z = CZ - 6; z <= CZ + 7; z++) {
+			setReal(l, CX - 8, FLOOR + 1, z, barWest);
+			setReal(l, CX + 9, FLOOR + 1, z, barEast);
+		}
+		for (int x = CX - 8; x <= CX - 3; x++) {
+			setReal(l, x, FLOOR + 1, CZ + 8, barSouth);
+		}
+		for (int x = CX + 4; x <= CX + 9; x++) {
+			setReal(l, x, FLOOR + 1, CZ + 8, barSouth);
 		}
 
 		// 6. ЗАПАДНАЯ СТЕНА (x = X0+1..X0+5): АНДЕГРАУНД-БАР И BACKSTAGE VIP-ЛОЖА
@@ -499,8 +535,6 @@ public final class Room6Arena {
 		final List<CrowdMemberEntity> crowd = new ArrayList<>();
 		Display.TextDisplay doorStatus;
 		Display.TextDisplay stageStatus;
-		final Display.ItemDisplay[] micStands = new Display.ItemDisplay[3];
-		final Interaction[] micButtons = new Interaction[3];
 		final Display.TextDisplay[] micLabels = new Display.TextDisplay[3];
 		Display.ItemDisplay pressWallNorth;
 		Display.ItemDisplay pressWallSouth;
@@ -512,20 +546,16 @@ public final class Room6Arena {
 		double stageTop = FLOOR + 3.0;  // верх трона (блоки y = FLOOR+2)
 		double hallFloor = FLOOR + 1.0; // основной пол зала (блоки y = FLOOR)
 
-		// 1. ЦЕНТР СЦЕНЫ: Золотой Трон + неоновая вывеска «КЛУБ · ТРОН» ПЕРЕД стеной (Z0 + 2.15!) + микрофоны!
+		// 1. ЦЕНТР СЦЕНЫ: Золотой Трон + неоновая вывеска «КЛУБ · ТРОН» ПЕРЕД стеной + подписи над твёрдыми блоками микрофонов!
 		spawnModel(l, live, tag, "room6_throne", CX + 0.5, stageTop, Z0 + 4.15, 0f, 1.95f);
 		spawnModel(l, live, tag, "room6_neon_club", CX + 0.5, FLOOR + 10.65, Z0 + 2.18, 0f, 2.15f);
 
-		spawnFloorModel(l, live, tag, "room6_mic_stand", CX + 0.5, stageTop, Z0 + 7.2, 180f, 1.15f);
-		for (int i = 0; i < PLAYER_SPOTS.length; i++) {
-			Vec3 sp = PLAYER_SPOTS[i];
-			double mx = sp.x, mz = sp.z - 0.90;
-			res.micStands[i] = spawnFloorModel(l, live, tag, "room6_mic_stand", mx, hallFloor, mz, 0f, 1.28f);
-			res.micButtons[i] = spawnButton(l, live, tag, micBtnPrefix + i, mx, hallFloor, mz, 1.75f, 2.55f);
-			res.micLabels[i] = spawnText(l, live, tag, mx, hallFloor + 2.18, mz, 0f, 0.72f,
+		for (int i = 0; i < MIC_BLOCKS.length; i++) {
+			double mx = MIC_BLOCKS[i][0] + 0.5, mz = MIC_BLOCKS[i][1] + 0.5;
+			res.micLabels[i] = spawnText(l, live, tag, mx, hallFloor + 1.85, mz, 0f, 0.62f,
 					Display.BillboardConstraints.VERTICAL,
 					Component.literal("МИКРОФОН #" + (i + 1) + "\n").withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD)
-							.append(Component.literal("[ПКМ] Встать к микрофону").withStyle(ChatFormatting.AQUA)));
+							.append(Component.literal("[ПКМ по стойке] Играть").withStyle(ChatFormatting.AQUA)));
 		}
 
 		// 2. КОНЦЕРТНЫЙ ЗВУК, ПИРОТЕХНИКА И СВЕТОВОЙ РИГ STAGECRAFT НА СЦЕНЕ!
@@ -569,18 +599,7 @@ public final class Room6Arena {
 		spawnModel(l, live, tag, "room2_amp", CX - 4.6, stageTop + 0.5, Z0 + 4.8, 22f, 1.15f);
 		spawnModel(l, live, tag, "room2_amp", CX + 5.6, stageTop + 0.5, Z0 + 4.8, -22f, 1.15f);
 
-		// 3. СИЛОВОЕ КОНЦЕРТНОЕ ОГРАЖДЕНИЕ ФАН-ЗОНЫ (U-периметр crowd_barrier) + ТВ-КАМЕРА!
-		for (int z = CZ - 4; z <= CZ + 7; z++) {
-			spawnFloorModel(l, live, tag, "room6_sc_crowd_barrier", CX - 8.2, hallFloor, z + 0.5, -90f, 1.02f);
-			spawnFloorModel(l, live, tag, "room6_sc_crowd_barrier", CX + 9.2, hallFloor, z + 0.5, 90f, 1.02f);
-		}
-		for (int x = CX - 7; x <= CX - 3; x++) {
-			spawnFloorModel(l, live, tag, "room6_sc_crowd_barrier", x + 0.5, hallFloor, CZ + 8.2, 0f, 1.02f);
-		}
-		for (int x = CX + 4; x <= CX + 8; x++) {
-			spawnFloorModel(l, live, tag, "room6_sc_crowd_barrier", x + 0.5, hallFloor, CZ + 8.2, 0f, 1.02f);
-		}
-		// Профессиональная ТВ-камера на штативе, снимающая баттл на ринге!
+		// 3. ТВ-КАМЕРА НА ШТАТИВЕ (ограждение фан-зоны теперь настоящие твёрдые блоки ModBlocks.CROWD_BARRIER!)
 		spawnFloorModel(l, live, tag, "room6_sc_broadcast_camera", CX + 7.4, hallFloor, CZ + 6.4, -145f, 1.25f);
 
 		// 4. ВОСТОК: ПРОФЕССИОНАЛЬНАЯ ДИДЖЕЙКА (dj_booth) + СВЕТОВОЙ DMX-ПУЛЬТ (pro_lighting_console) + КЕЙСЫ + ГИТАРЫ!

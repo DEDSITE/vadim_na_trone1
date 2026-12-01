@@ -21,7 +21,8 @@
 		"OperatorNightVisionMixin",
 		"Room1TurnMixin",
 		"Room4HideLocatorBarMixin",
-		"Room4HideNameTagMixin"
+		"Room4HideNameTagMixin",
+		"StageFxBeamDepthMixin"
 	],
 	"injectors": {
 		"defaultRequire": 1

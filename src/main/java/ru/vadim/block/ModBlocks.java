@@ -51,8 +51,9 @@ public final class ModBlocks {
 		return Ids.block(name).mapColor(c).strength(-1f, 3600000f).sound(s).noOcclusion().pushReaction(PushReaction.BLOCK);
 	}
 
-	/** Объявлено до блоков: конструктор NotesBoard уже читает это свойство. */
+	/** Объявлено до блоков: конструктор NotesBoard / MicStand уже читает эти свойства. */
 	public static final IntegerProperty NOTES_PART = IntegerProperty.create("part", 0, 11);
+	public static final IntegerProperty MIC_SLOT = IntegerProperty.create("slot", 0, 3);
 
 	public static final Block GARLAND = reg("garland", new Garland(props("garland", MapColor.METAL, SoundType.LANTERN).noCollision()
 			.lightLevel(s -> s.getValue(Garland.LIT) ? 14 : 0)));
@@ -64,6 +65,8 @@ public final class ModBlocks {
 	public static final Block TV = reg("tv", new Tv(props("tv", MapColor.COLOR_BLACK, SoundType.METAL)));
 	public static final Block SHOWCASE = reg("showcase", new Showcase(props("showcase", MapColor.WOOD, SoundType.GLASS)
 			.lightLevel(s -> 9)));
+	public static final Block MIC_STAND = reg("room6_mic_stand", new MicStand(props("room6_mic_stand", MapColor.METAL, SoundType.METAL)));
+	public static final Block CROWD_BARRIER = reg("room6_crowd_barrier", new CrowdBarrier(props("room6_crowd_barrier", MapColor.METAL, SoundType.METAL)));
 
 	/** Буханка «Влог конченных» из Стрипухоеда: части-модели, в мире не ставится — их рисует VanCarRenderer. */
 	public static final Block VAN = Registry.register(BuiltInRegistries.BLOCK, VadimNaTrone.id("van"),
@@ -142,6 +145,42 @@ public final class ModBlocks {
 		protected InteractionResult useWithoutItem(BlockState s, Level level, BlockPos pos, Player player, BlockHitResult hit) {
 			if (!level.isClientSide() && player instanceof ServerPlayer sp) Hub.pressReady(sp, pos);
 			return InteractionResult.SUCCESS;
+		}
+	}
+
+	// ---------------------------------------------------------------- твёрдая стойка микрофона в Комнате 6 (нельзя пройти сквозь + ПКМ!)
+	public static class MicStand extends Facing {
+		private static final VoxelShape OUTLINE_SOUTH = Shapes.or(
+				Block.box(4.5, 0, 4.5, 11.5, 1.5, 11.5),
+				Block.box(6.5, 1.5, 6.5, 9.5, 22.2, 9.5),
+				Block.box(6.5, 19.5, 8.5, 9.5, 22.5, 15.2)
+		);
+		private static final VoxelShape COLLISION = Shapes.or(
+				Block.box(4.5, 0, 4.5, 11.5, 1.5, 11.5),
+				Block.box(6.6, 1.5, 6.6, 9.4, 24.0, 9.4)
+		);
+		MicStand(Properties p) {
+			super(p, OUTLINE_SOUTH);
+			registerDefaultState(stateDefinition.any().setValue(FACING, Direction.SOUTH).setValue(MIC_SLOT, 0));
+		}
+		@Override protected void createBlockStateDefinition(StateDefinition.Builder<Block, BlockState> b) { b.add(FACING, MIC_SLOT); }
+		@Override protected VoxelShape getCollisionShape(BlockState s, BlockGetter l, BlockPos p, CollisionContext c) { return COLLISION; }
+		@Override
+		protected InteractionResult useWithoutItem(BlockState s, Level level, BlockPos pos, Player player, BlockHitResult hit) {
+			if (!level.isClientSide() && level instanceof net.minecraft.server.level.ServerLevel sl && player instanceof ServerPlayer sp) {
+				ru.vadim.world.Room6.onMicStandBlockUse(sl, sp, s.getValue(MIC_SLOT));
+			}
+			return InteractionResult.SUCCESS;
+		}
+	}
+
+	// ---------------------------------------------------------------- силовое ограждение фан-зоны Комнаты 6 (твёрдый забор 1.5 блока высотой!)
+	public static class CrowdBarrier extends Facing {
+		private static final VoxelShape OUTLINE_SOUTH = Block.box(0, 0, 0, 16, 16, 15);
+		private static final VoxelShape COLLISION_SOUTH = Block.box(0, 0, 7, 16, 24, 12);
+		CrowdBarrier(Properties p) { super(p, OUTLINE_SOUTH); }
+		@Override protected VoxelShape getCollisionShape(BlockState s, BlockGetter l, BlockPos p, CollisionContext c) {
+			return rotated(COLLISION_SOUTH, s.getValue(FACING));
 		}
 	}
 

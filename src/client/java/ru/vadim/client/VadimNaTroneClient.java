@@ -39,9 +39,9 @@ public class VadimNaTroneClient implements ClientModInitializer {
 	public void onInitializeClient() {
 		HorrorPost.init();
 		WorldRenderEvents.END_MAIN.register(ctx -> FlashlightLights.captureDepth());
-		// мультик Вадима на мониторе комнаты 1 (этап 4б) + живой концертный LED-экран комнаты 6!
+		// мультик Вадима на мониторе комнаты 1 (этап 4б) + живой концертный LED-экран комнаты 6 (ДО сущностей и лучей StageFX!)
 		WorldRenderEvents.AFTER_ENTITIES.register(ru.vadim.client.room.Room1Video::render);
-		WorldRenderEvents.AFTER_ENTITIES.register(ru.vadim.client.room.Room6LedScreen::render);
+		WorldRenderEvents.BEFORE_ENTITIES.register(ru.vadim.client.room.Room6LedScreen::render);
 		ClientTickEvents.END_CLIENT_TICK.register(ru.vadim.client.room.Room1Video::tick);
 		ClientTickEvents.END_CLIENT_TICK.register(ru.vadim.client.room.Room6LedScreen::tick);
 		ParticleFactoryRegistry.getInstance().register(ModParticles.DUST, DustMoteParticle.Provider::new);
@@ -72,6 +72,7 @@ public class VadimNaTroneClient implements ClientModInitializer {
 		BlockEntityRenderers.register(ru.vadim.block.ZavodBlocks.CRT_FEED_BE, ru.vadim.client.render.CrtFeedRenderer::new);
 		BlockEntityRenderers.register(ModBlocks.SHOWCASE_BE, ShowcaseRenderer::new);
 		BlockRenderLayerMap.putBlocks(ChunkSectionLayer.CUTOUT, ModBlocks.NOTES, ModBlocks.READY, ModBlocks.SPEAKER,
+				ModBlocks.MIC_STAND, ModBlocks.CROWD_BARRIER,
 				ru.vadim.block.ZavodBlocks.CHAIN, ru.vadim.block.ZavodBlocks.CHAIN_CUT, ru.vadim.block.ZavodBlocks.LAMP_HEAD,
 				ru.vadim.block.ZavodBlocks.CABLES, ru.vadim.block.ZavodBlocks.CABLE_HANG);
 		BlockRenderLayerMap.putBlocks(ChunkSectionLayer.TRANSLUCENT, ModBlocks.GARLAND, ModBlocks.SHOWCASE, ModBlocks.VAN);
