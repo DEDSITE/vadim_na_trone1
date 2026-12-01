@@ -1,8 +1,9 @@
 {
   "multipart": [
-    { "when": { "facing": "south" }, "apply": { "model": "vadim_na_trone:block/room6_mic_stand", "y": 0 } },
-    { "when": { "facing": "west" },  "apply": { "model": "vadim_na_trone:block/room6_mic_stand", "y": 90 } },
-    { "when": { "facing": "north" }, "apply": { "model": "vadim_na_trone:block/room6_mic_stand", "y": 180 } },
-    { "when": { "facing": "east" },  "apply": { "model": "vadim_na_trone:block/room6_mic_stand", "y": 270 } }
+    { "when": { "facing": "south", "upper": "false" }, "apply": { "model": "vadim_na_trone:block/room6_mic_stand", "y": 0 } },
+    { "when": { "facing": "west",  "upper": "false" }, "apply": { "model": "vadim_na_trone:block/room6_mic_stand", "y": 90 } },
+    { "when": { "facing": "north", "upper": "false" }, "apply": { "model": "vadim_na_trone:block/room6_mic_stand", "y": 180 } },
+    { "when": { "facing": "east",  "upper": "false" }, "apply": { "model": "vadim_na_trone:block/room6_mic_stand", "y": 270 } },
+    { "when": { "upper": "true" }, "apply": { "model": "vadim_na_trone:block/room6_mic_stand_upper" } }
   ]
 }

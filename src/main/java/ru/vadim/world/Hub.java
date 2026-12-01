@@ -108,7 +108,7 @@ public final class Hub {
 			if (level.dimension() == Places.ROOMS) {
 				if (Room4Final.isReviveHead(player.getItemInHand(hand))) return InteractionResult.PASS;
 				var bs = level.getBlockState(hit.getBlockPos());
-				if (bs.is(ru.vadim.block.Room4Blocks.FUSEBOX) || bs.is(ru.vadim.block.Room4Blocks.PHONE)
+				if (bs.is(ModBlocks.MIC_STAND) || bs.is(ru.vadim.block.Room4Blocks.FUSEBOX) || bs.is(ru.vadim.block.Room4Blocks.PHONE)
 						|| bs.is(ru.vadim.block.Room4Blocks.KEYPAD) || bs.is(ru.vadim.block.Room4Blocks.OUTLET))
 					return InteractionResult.PASS;
 				// Комната 5 «Казино Вадима» и Комната 6 «Клуб ТРОН»: разрешаем автоматы/столы MineVegas (в К5) и сидение на диванах!

@@ -308,17 +308,19 @@ public final class Room6Arena {
 				}
 			}
 			set(l, sp[0], FLOOR + 3, sp[1], Blocks.LIGHT.defaultBlockState().setValue(LightBlock.LEVEL, 10));
-			// Твёрдая стойка микрофона игрока (ModBlocks.MIC_STAND, slot 0..2, лицом на ЮГ к игроку — нельзя пройти сквозь!)
-			setReal(l, MIC_BLOCKS[i][0], FLOOR + 1, MIC_BLOCKS[i][1],
-					ru.vadim.block.ModBlocks.MIC_STAND.defaultBlockState()
-							.setValue(ru.vadim.block.ModBlocks.Facing.FACING, Direction.SOUTH)
-							.setValue(ru.vadim.block.ModBlocks.MIC_SLOT, i));
+			// Твёрдая 2-блочная стойка микрофона игрока (низ + верхняя часть с головкой — кликается везде!)
+			BlockState micBase = ru.vadim.block.ModBlocks.MIC_STAND.defaultBlockState()
+					.setValue(ru.vadim.block.ModBlocks.Facing.FACING, Direction.SOUTH)
+					.setValue(ru.vadim.block.ModBlocks.MIC_SLOT, i);
+			setReal(l, MIC_BLOCKS[i][0], FLOOR + 1, MIC_BLOCKS[i][1], micBase.setValue(ru.vadim.block.ModBlocks.MIC_UPPER, false));
+			setReal(l, MIC_BLOCKS[i][0], FLOOR + 2, MIC_BLOCKS[i][1], micBase.setValue(ru.vadim.block.ModBlocks.MIC_UPPER, true));
 		}
-		// Твёрдый микрофон МС Вадима на верхнем подиуме сцены (slot 3, лицом на СЕВЕР к Вадиму)
-		setReal(l, CX, FLOOR + 3, Z0 + 6,
-				ru.vadim.block.ModBlocks.MIC_STAND.defaultBlockState()
-						.setValue(ru.vadim.block.ModBlocks.Facing.FACING, Direction.NORTH)
-						.setValue(ru.vadim.block.ModBlocks.MIC_SLOT, 3));
+		// Твёрдый 2-блочный микрофон МС Вадима на верхнем подиуме сцены (slot 3, лицом на СЕВЕР к Вадиму)
+		BlockState vadimMic = ru.vadim.block.ModBlocks.MIC_STAND.defaultBlockState()
+				.setValue(ru.vadim.block.ModBlocks.Facing.FACING, Direction.NORTH)
+				.setValue(ru.vadim.block.ModBlocks.MIC_SLOT, 3);
+		setReal(l, CX, FLOOR + 3, Z0 + 6, vadimMic.setValue(ru.vadim.block.ModBlocks.MIC_UPPER, false));
+		setReal(l, CX, FLOOR + 4, Z0 + 6, vadimMic.setValue(ru.vadim.block.ModBlocks.MIC_UPPER, true));
 
 		// Настоящий твёрдый забор фан-зоны (ModBlocks.CROWD_BARRIER, 1.5 блока коллизии — сквозь него к толпе не пройти!)
 		BlockState barWest = ru.vadim.block.ModBlocks.CROWD_BARRIER.defaultBlockState()

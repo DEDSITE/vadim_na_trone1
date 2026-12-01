@@ -54,6 +54,7 @@ public final class ModBlocks {
 	/** Объявлено до блоков: конструктор NotesBoard / MicStand уже читает эти свойства. */
 	public static final IntegerProperty NOTES_PART = IntegerProperty.create("part", 0, 11);
 	public static final IntegerProperty MIC_SLOT = IntegerProperty.create("slot", 0, 3);
+	public static final BooleanProperty MIC_UPPER = BooleanProperty.create("upper");
 
 	public static final Block GARLAND = reg("garland", new Garland(props("garland", MapColor.METAL, SoundType.LANTERN).noCollision()
 			.lightLevel(s -> s.getValue(Garland.LIT) ? 14 : 0)));
@@ -148,29 +149,46 @@ public final class ModBlocks {
 		}
 	}
 
-	// ---------------------------------------------------------------- твёрдая стойка микрофона в Комнате 6 (нельзя пройти сквозь + ПКМ!)
+	// ---------------------------------------------------------------- твёрдая 2-блочная стойка микрофона в Комнате 6 (нельзя пройти сквозь + кликается везде!)
 	public static class MicStand extends Facing {
-		private static final VoxelShape OUTLINE_SOUTH = Shapes.or(
-				Block.box(4.5, 0, 4.5, 11.5, 1.5, 11.5),
-				Block.box(6.5, 1.5, 6.5, 9.5, 22.2, 9.5),
-				Block.box(6.5, 19.5, 8.5, 9.5, 22.5, 15.2)
+		private static final VoxelShape LOWER_OUTLINE = Block.box(3.5, 0, 3.5, 12.5, 16, 12.5);
+		private static final VoxelShape UPPER_OUTLINE_SOUTH = Shapes.or(
+				Block.box(5.0, 0, 5.0, 11.0, 8.0, 11.0),
+				Block.box(5.5, 3.0, 8.0, 10.5, 8.5, 15.5)
 		);
-		private static final VoxelShape COLLISION = Shapes.or(
+		private static final VoxelShape LOWER_COLLISION = Shapes.or(
 				Block.box(4.5, 0, 4.5, 11.5, 1.5, 11.5),
-				Block.box(6.6, 1.5, 6.6, 9.4, 24.0, 9.4)
+				Block.box(6.6, 1.5, 6.6, 9.4, 16.0, 9.4)
 		);
+		private static final VoxelShape UPPER_COLLISION = Block.box(6.6, 0, 6.6, 9.4, 8.0, 9.4);
 		MicStand(Properties p) {
-			super(p, OUTLINE_SOUTH);
-			registerDefaultState(stateDefinition.any().setValue(FACING, Direction.SOUTH).setValue(MIC_SLOT, 0));
+			super(p, LOWER_OUTLINE);
+			registerDefaultState(stateDefinition.any().setValue(FACING, Direction.SOUTH).setValue(MIC_SLOT, 0).setValue(MIC_UPPER, false));
 		}
-		@Override protected void createBlockStateDefinition(StateDefinition.Builder<Block, BlockState> b) { b.add(FACING, MIC_SLOT); }
-		@Override protected VoxelShape getCollisionShape(BlockState s, BlockGetter l, BlockPos p, CollisionContext c) { return COLLISION; }
+		@Override protected void createBlockStateDefinition(StateDefinition.Builder<Block, BlockState> b) { b.add(FACING, MIC_SLOT, MIC_UPPER); }
+		@Override protected VoxelShape getShape(BlockState s, BlockGetter l, BlockPos p, CollisionContext c) {
+			return s.getValue(MIC_UPPER) ? rotated(UPPER_OUTLINE_SOUTH, s.getValue(FACING)) : LOWER_OUTLINE;
+		}
+		@Override protected VoxelShape getCollisionShape(BlockState s, BlockGetter l, BlockPos p, CollisionContext c) {
+			return s.getValue(MIC_UPPER) ? UPPER_COLLISION : LOWER_COLLISION;
+		}
 		@Override
 		protected InteractionResult useWithoutItem(BlockState s, Level level, BlockPos pos, Player player, BlockHitResult hit) {
 			if (!level.isClientSide() && level instanceof net.minecraft.server.level.ServerLevel sl && player instanceof ServerPlayer sp) {
 				ru.vadim.world.Room6.onMicStandBlockUse(sl, sp, s.getValue(MIC_SLOT));
 			}
 			return InteractionResult.SUCCESS;
+		}
+		@Override
+		protected InteractionResult useItemOn(net.minecraft.world.item.ItemStack stack, BlockState s, Level level, BlockPos pos,
+				Player player, net.minecraft.world.InteractionHand hand, BlockHitResult hit) {
+			if (hand == net.minecraft.world.InteractionHand.MAIN_HAND) {
+				if (!level.isClientSide() && level instanceof net.minecraft.server.level.ServerLevel sl && player instanceof ServerPlayer sp) {
+					ru.vadim.world.Room6.onMicStandBlockUse(sl, sp, s.getValue(MIC_SLOT));
+				}
+				return InteractionResult.SUCCESS;
+			}
+			return InteractionResult.PASS;
 		}
 	}
 
