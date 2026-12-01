@@ -345,6 +345,13 @@ public final class HubCommands {
 					c.getSource().sendSuccess(() -> Component.literal(Room5.debug(c.getSource().getServer())), false);
 					return 1;
 				})))
+				.then(Commands.literal("mic").executes(c -> {
+					var p = c.getSource().getPlayerOrException();
+					if (net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking.canSend(p, ru.vadim.net.HubPayloads.Room6OpenMic.TYPE)) {
+						net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking.send(p, new ru.vadim.net.HubPayloads.Room6OpenMic());
+					}
+					return 1;
+				}))
 				.then(Commands.literal("room6").executes(c -> {
 					var p = c.getSource().getPlayerOrException();
 					var l = Places.rooms(c.getSource().getServer());

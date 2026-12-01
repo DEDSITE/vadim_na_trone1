@@ -122,7 +122,7 @@ public final class Room5 {
 	private Room5() {}
 
 	public static boolean inRoom5(double x, double z) {
-		return x >= X0 - 1.0 && x <= X1 + 1.0 && z >= Z0 - 5.0 && z <= Z1 + 2.5;
+		return x >= X0 - 1.0 && x <= X1 + 1.0 && z >= Z0 - 5.0 && z <= Z1 + 8.5;
 	}
 
 	public static boolean in(Entity e) {
@@ -744,37 +744,27 @@ public final class Room5 {
 		}
 	}
 
+	/** Глухой чёрный проход за открытым сейфом в Комнату 6 (без заглушек — шаг в темноту переносит в Клуб «ТРОН»!). */
 	private static void buildRoom6Stub(ServerLevel l) {
 		BlockState air = Blocks.AIR.defaultBlockState();
-		BlockState gray = Blocks.GRAY_CONCRETE.defaultBlockState();
-		BlockState smooth = Blocks.SMOOTH_STONE.defaultBlockState();
-		for (int z = Z1 + 2; z <= 29; z++) {
-			for (int x = CX - 2; x <= CX + 2; x++) {
-				for (int y = FLOOR; y <= FLOOR + 5; y++) {
-					boolean wall = Math.abs(x - CX) == 2 || y == FLOOR || y == FLOOR + 5;
-					set(l, x, y, z, wall ? gray : air);
+		BlockState black = Blocks.BLACK_CONCRETE.defaultBlockState();
+		// Чистим всю старую область заглушки и строим герметичный чёрный портальный коридор за сейфом
+		for (int x = CX - 6; x <= CX + 6; x++) {
+			for (int z = Z1 + 2; z <= 40; z++) {
+				for (int y = 62; y <= 70; y++) {
+					boolean insidePassage = z >= Z1 + 2 && z <= Z1 + 7 && Math.abs(x - CX) <= 1 && y >= FLOOR + 1 && y <= FLOOR + 4;
+					boolean passageShell = z >= Z1 + 2 && z <= Z1 + 8 && Math.abs(x - CX) <= 2 && y >= FLOOR && y <= FLOOR + 5;
+					if (insidePassage) {
+						set(l, x, y, z, air);
+					} else if (passageShell) {
+						set(l, x, y, z, black);
+					} else {
+						set(l, x, y, z, air);
+					}
 				}
 			}
 		}
-		for (int x = CX - 6; x <= CX + 6; x++) for (int z = 29; z <= 40; z++) for (int y = 62; y <= 70; y++) {
-			boolean shell = x == CX - 6 || x == CX + 6 || z == 29 || z == 40 || y == 62 || y == 70;
-			if (z == 29 && Math.abs(x - CX) <= 1 && y >= 64 && y <= 67) set(l, x, y, z, air);
-			else set(l, x, y, z, shell ? gray : (y == 63 ? smooth : air));
-		}
-		set(l, CX, 68, 34, Blocks.LANTERN.defaultBlockState().setValue(LanternBlock.HANGING, true));
-		set(l, CX, 69, 34, Blocks.IRON_CHAIN.defaultBlockState());
 		for (var e : l.getEntities(EntityType.TEXT_DISPLAY, en -> en.getTags().contains("vadim_r6_stub"))) e.discard();
-		var t = EntityType.TEXT_DISPLAY.create(l, EntitySpawnReason.TRIGGERED);
-		if (t != null) {
-			t.setPos(CX + 0.5, 66.2, 39.2);
-			t.setYRot(180f);
-			t.setText(Component.literal("КОМНАТА 6\n").withColor(0xFACC15)
-					.append(Component.literal("в разработке").withColor(0xA0A0A0)));
-			t.setBackgroundColor(0);
-			t.setTransformation(new Transformation(null, null, new Vector3f(1.6f), null));
-			t.addTag("vadim_r6_stub");
-			l.addFreshEntity(t);
-		}
 	}
 
 	// ======================================================================= дисплеи, наши 3D-экспонаты и живые NPC
@@ -965,6 +955,7 @@ public final class Room5 {
 		ServerTickEvents.END_SERVER_TICK.register(Room5::tick);
 		ServerEntityEvents.ENTITY_LOAD.register((e, level) -> {
 			if (level.dimension() != Places.ROOMS) return;
+			if (e.getTags().contains("vadim_r6_stub")) { e.discard(); return; }
 			// Физические фишки НЕ удаляем — их выдают автоматы MineVegas и игроки кидают друг другу!
 			if (e.getTags().contains(TAG) && !live.contains(e)) e.discard();
 		});

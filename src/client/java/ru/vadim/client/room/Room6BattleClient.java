@@ -12,6 +12,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.renderer.RenderPipelines;
+import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.FontDescription;
 import net.minecraft.network.chat.MutableComponent;
@@ -22,26 +23,29 @@ import ru.vadim.VadimNaTrone;
 import ru.vadim.client.ClientZone;
 import ru.vadim.net.HubPayloads;
 import ru.vadim.world.Room6;
+import ru.vadim.world.Room6Arena;
 import ru.vadim.world.Room6Battle;
+import ru.vadim.world.Room6Beats;
 
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
 
 /**
- * Клиент рэп-баттла 2–3 MC vs MC Вадим в Комнате 6 (1-в-1 в стиле ShowHud из FreestyleBattle!):
- * - Кинематографические полосы, иней по углам при COLD, заставка VS + 3..2..1
- * - Общий хедер со ВСЕМИ участниками (Дима + Андрей [+ Саня] VS MC ВАДИМ · Раунд X/3 · счёт)
- * - Нижняя 5-строчная караоке-сетка: 4 клетки долей, прыгающий золотой шарик (ball.png), цветные
- *   рифмовые пары (по 4 рифмы каждому MC), бейджи имён всех игроков, оценки COLD / ХОЛОДНО / ПРОХЛАДНО / МИМО
- * - Фирменный пиксельный термометр справа (thermo.png + cold.png + hot.png + icicles.png)
- * - Живой локальный Vosk (Room6Vosk) + летающие попапы оценок (FLIES) + карточка «ИГРОК <НИК> ОЧ ХУЁВО СДЕЛАЛ».
+ * 1-в-1 порт ShowHud + BattleFx из FreestyleBattle в стилистике Клуба «ТРОН» (2–3 MC vs MC Вадим):
+ * - Точная 4-дольная сетка: 3 клетки тактов слева (186 px) + 4-я доля = цветная плашка рифмы справа (128 px)!
+ * - У Вадима каждая строка разбита на 3 текстовых блока + рифма на 4-й плашке (подсвечиваются в такт!).
+ * - Золотой шарик (ball.png) с 4-точечным огненным шлейфом прыгает по дуге:
+ *     доля 1 → доля 2 → доля 3 → прямо на плашку рифмы → дугой вниз в 1-ю клетку следующей строки!
+ * - Плавный скролл ленты, вкладки сверху («читает MC ВАДИМ» / «читает <Ник>» / «СТРОКА X/4» + «xN КОМБО»).
+ * - Оригинальный пиксельный термометр справа (+30°..−60°, thermo.png, cold.png, hot.png, icicles.png, иней).
+ * - BattleFx: плавный зум FOV + наведение камеры ТОЛЬКО на MC Вадима во время его куплета (на друзьях камера свободна!).
+ * - Горячая клавиша [K] в Комнате 6 и команда /vadim mic открывают Room6MicScreen (выбор и тест микрофона + Vosk).
  */
 public final class Room6BattleClient {
 	private static final FontDescription MONO = new FontDescription.Resource(VadimNaTrone.id("pt_mono"));
 	private static final FontDescription SANS = new FontDescription.Resource(VadimNaTrone.id("pt_sans"));
 
-	// Оригинальные пиксель-арт спрайты из референса FreestyleBattle!
 	private static final Identifier TEX_BALL = VadimNaTrone.id("textures/gui/r6/ball.png");
 	private static final Identifier TEX_COLD = VadimNaTrone.id("textures/gui/r6/cold.png");
 	private static final Identifier TEX_HOT = VadimNaTrone.id("textures/gui/r6/hot.png");
@@ -49,11 +53,23 @@ public final class Room6BattleClient {
 	private static final Identifier TEX_ICICLES = VadimNaTrone.id("textures/gui/r6/icicles.png");
 	private static final Identifier TEX_FROST = VadimNaTrone.id("textures/gui/r6/frost_corner.png");
 
-	// Фирменная палитра ShowHud из FreestyleBattle
-	private static final int COL_PANEL = 0xF2101018;
-	private static final int COL_EDGE = 0xFF3C4058;
-	private static final int COL_CELL = 0xFF1C1E2A;
-	private static final int COL_CELL_ON = 0xFF2B3046;
+	// Фирменная геометрия ShowHud (ровно 3 клетки + 128 px плашка = 4 доли!)
+	private static final int CELLS_TOTAL_W = 186;
+	private static final int CELL_GAP = 3;
+	private static final int CELL_W = (CELLS_TOTAL_W - CELL_GAP * 2) / 3; // 60 px × 3 = 180 + 6 = 186 px
+	private static final int PLATE_W = 128;
+	private static final int GRID_W = CELLS_TOTAL_W + CELL_GAP + PLATE_W; // 317 px
+	private static final int ROW_H = 18;
+	private static final int ROW_STEP = 21;
+
+	// Палитра ShowHud, адаптированная под андеграунд-клуб «ТРОН»
+	private static final int COL_PANEL = 0xF2100D18;
+	private static final int COL_EDGE = 0xFF563E74;
+	private static final int COL_CELL = 0xFF1B1928;
+	private static final int COL_CELL_ON = 0xFF2B2440;
+	private static final int COL_CELL_PARTNER = 0xFF1E263D;
+	private static final int COL_MOB_CELL = 0xFF331B24;
+	private static final int COL_MOB_CELL_ON = 0xFF4B242F;
 	private static final int COL_INK = 0xFF15151C;
 	private static final int COL_GOLD = 0xFFFFD65A;
 	private static final int COL_MOB = 0xFFFF9A3C;
@@ -70,15 +86,19 @@ public final class Room6BattleClient {
 	private static int maxRounds = Room6Battle.MAX_ROUNDS;
 	private static int teamPts = 0;
 	private static int vadimPts = 0;
+	private static Room6Beats.Beat activeBeat = Room6Beats.DEFAULT;
+	private static double serverRoundBeat = 0.0;
+	private static long serverBeatRecvNano = 0L;
 	private static int subTick = 0;
 	private static int subDuration = 1;
 	private static int turnIndex = 0;
 	private static String activeMcName = "";
 	private static boolean yourTurn = false;
 	private static String[] roster = new String[0];
-	private static String[] vadimLines = new String[0];
+	private static String[] vadimRawLines = new String[0];
 	private static String[][] allRhymes = new String[0][0];
 	private static int[][] grades = new int[0][0];
+	private static long[][] gradedAtNano = new long[0][0];
 	private static float targetAcc = 0.33f;
 	private static float shownAcc = 0.33f;
 
@@ -89,16 +109,24 @@ public final class Room6BattleClient {
 	private static boolean judgeOnline = false;
 
 	private static int lastRound = -1;
-	private static boolean wasYourTurn = false;
+	private static int lastNoteBeat = Integer.MIN_VALUE;
 	private static boolean spaceWasDown = false;
+	private static boolean keyKWasDown = false;
 	private static int localTicks = 0;
 	private static long lastFrameNanos = 0L;
+	private static long coldSinceNano = 0L;
+
+	// BattleFx: плавный зум и наведение ТОЛЬКО на MC Вадима!
+	private static float fovMul = 1.0f;
+	private static long lastFovNano = 0L;
+	private static long lastAimNano = 0L;
 
 	private record Fly(String text, int color, boolean coldIcon, long bornNano) {}
 	private static final List<Fly> FLIES = new ArrayList<>();
 
-	private record TapeRow(boolean mob, int mcIdx, int lineIdx, String ownerTag, int ownerCol,
-						   String vadimText, String rhymeWord, int rhymeCol, int grade) {}
+	private record TapeRow(boolean mob, int mcIdx, int lineIdx, String ownerName, boolean isMe, int ownerCol,
+						   String[] mobCells, String rhymeWord, int rhymeCol, int grade, long gradedNano,
+						   double startBeat) {}
 
 	private Room6BattleClient() {}
 
@@ -107,6 +135,54 @@ public final class Room6BattleClient {
 	public static int teamPts() { return teamPts; }
 	public static int vadimPts() { return vadimPts; }
 	public static String activeMcName() { return activeMcName; }
+	public static Room6Beats.Beat activeBeat() { return activeBeat; }
+
+	/** Множитель FOV для GameRendererMixin: плавный зум ТОЛЬКО на MC Вадиме (и лёгкий на судействе). */
+	public static float fovScale() {
+		long now = System.nanoTime();
+		float dt = lastFovNano == 0L ? 0.016f : Math.min(0.1f, (now - lastFovNano) / 1_000_000_000.0f);
+		lastFovNano = now;
+
+		float want = 1.0f;
+		if (ClientZone.room6() && Room6Client.phase() == Room6.PHASE_BATTLE) {
+			if (subPhase == Room6Battle.SUB_VADIM) want = 0.72f;
+			else if (subPhase == Room6Battle.SUB_JUDGING) want = 0.86f;
+		}
+		float speed = subPhase == Room6Battle.SUB_JUDGING ? 0.9f : 3.2f;
+		fovMul += (want - fovMul) * Math.min(1.0f, dt * speed);
+		if (Math.abs(fovMul - 1.0f) < 0.0005f && want == 1.0f) fovMul = 1.0f;
+		return fovMul;
+	}
+
+	/** Вызывается каждый кадр рендера из GameRendererMixin: плавно наводит камеру ТОЛЬКО на Вадима во время его строк! */
+	public static void onRenderFrame() {
+		if (!ClientZone.room6() || Room6Client.phase() != Room6.PHASE_BATTLE || subPhase != Room6Battle.SUB_VADIM) {
+			lastAimNano = 0L;
+			return;
+		}
+		Minecraft mc = Minecraft.getInstance();
+		if (mc.player == null || mc.screen != null) {
+			lastAimNano = 0L;
+			return;
+		}
+		long now = System.nanoTime();
+		float dt = lastAimNano == 0L ? 0.016f : Math.min(0.1f, (now - lastAimNano) / 1_000_000_000.0f);
+		lastAimNano = now;
+
+		double dx = Room6Arena.VADIM_POS.x - mc.player.getX();
+		double dz = Room6Arena.VADIM_POS.z - mc.player.getZ();
+		double dy = (Room6Arena.VADIM_POS.y + 1.55) - mc.player.getEyeY();
+		float wantYaw = (float) (Math.toDegrees(Math.atan2(dz, dx)) - 90.0);
+		float wantPitch = (float) Mth.clamp(-Math.toDegrees(Math.atan2(dy, Math.sqrt(dx * dx + dz * dz))), -45.0, 45.0);
+
+		float k = (float) (1.0 - Math.exp(-8.5 * dt));
+		float ny = mc.player.getYRot() + Mth.wrapDegrees(wantYaw - mc.player.getYRot()) * k;
+		float np = mc.player.getXRot() + (wantPitch - mc.player.getXRot()) * k;
+		mc.player.setYRot(ny);
+		mc.player.setXRot(np);
+		mc.player.yRotO = ny;
+		mc.player.xRotO = np;
+	}
 
 	public static void init() {
 		Room6Judge.load();
@@ -114,8 +190,19 @@ public final class Room6BattleClient {
 		registerCommands();
 	}
 
+	public static void openMicScreen() {
+		Minecraft mc = Minecraft.getInstance();
+		mc.execute(() -> mc.setScreen(new Room6MicScreen()));
+	}
+
 	private static void registerCommands() {
 		ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) -> {
+			// /vadimmic — клиентская команда (работает без OP, не конфликтует с серверной /vadim!)
+			dispatcher.register(ClientCommandManager.literal("vadimmic").executes(c -> {
+				openMicScreen();
+				return 1;
+			}));
+
 			dispatcher.register(ClientCommandManager.literal("vadimjudge")
 					.executes(c -> { showStatus(c.getSource().getPlayer()); return 1; })
 					.then(ClientCommandManager.literal("status").executes(c -> { showStatus(c.getSource().getPlayer()); return 1; }))
@@ -142,22 +229,13 @@ public final class Room6BattleClient {
 						return 1;
 					})))
 					.then(ClientCommandManager.literal("mic")
-							.executes(c -> {
-								List<String> devs = Room6Mic.devices();
-								c.getSource().sendFeedback(Component.literal("[Микрофоны] Сейчас: "
-										+ (Room6Judge.micName().isEmpty() ? "по умолчанию" : Room6Judge.micName())).withStyle(ChatFormatting.GOLD));
-								for (int i = 0; i < devs.size(); i++) {
-									c.getSource().sendFeedback(Component.literal("  " + (i + 1) + ". " + devs.get(i)).withStyle(ChatFormatting.GRAY));
-								}
-								c.getSource().sendFeedback(Component.literal("Выбрать: /vadimjudge mic <номер>").withStyle(ChatFormatting.YELLOW));
-								return 1;
-							})
+							.executes(c -> { openMicScreen(); return 1; })
 							.then(ClientCommandManager.argument("num", IntegerArgumentType.integer(0, 64)).executes(c -> {
 								int num = IntegerArgumentType.getInteger(c, "num");
 								List<String> devs = Room6Mic.devices();
 								if (num == 0) {
 									Room6Judge.setMicName("");
-									c.getSource().sendFeedback(Component.literal("[Микрофон] Выбран по умолчанию.").withStyle(ChatFormatting.GREEN));
+									c.getSource().sendFeedback(Component.literal("[Микрофон] Выбран системный по умолчанию.").withStyle(ChatFormatting.GREEN));
 								} else if (num <= devs.size()) {
 									Room6Judge.setMicName(devs.get(num - 1));
 									c.getSource().sendFeedback(Component.literal("[Микрофон] Выбран: " + devs.get(num - 1)).withStyle(ChatFormatting.GREEN));
@@ -180,21 +258,20 @@ public final class Room6BattleClient {
 
 	private static void showStatus(net.minecraft.client.player.LocalPlayer p) {
 		if (p == null) return;
-		p.displayClientMessage(Component.literal("=== Комната 6 · Vosk & ИИ-судья ===").withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD), false);
+		p.displayClientMessage(Component.literal("=== Комната 6 · Vosk & Микрофон ===").withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD), false);
 		p.displayClientMessage(Component.literal("Локальный Vosk (русский): "
-				+ (Room6Vosk.isReady() ? "ГОТОВ" : (Room6Vosk.isLoading() ? "загружается..." : "выкл (" + Room6Vosk.error() + ")")))
+				+ (Room6Vosk.isReady() ? "ГОТОВ" : (Room6Vosk.isLoading() ? "загружается..." : "ошибка (" + Room6Vosk.error() + ")")))
 				.withStyle(Room6Vosk.isReady() ? ChatFormatting.GREEN : ChatFormatting.YELLOW), false);
-		p.displayClientMessage(Component.literal("Микрофон: " + (Room6Judge.micName().isEmpty() ? "по умолчанию" : Room6Judge.micName())
-				+ " | Доп. ИИ-судья: " + (Room6Judge.isReady() ? Room6Judge.providerName().toUpperCase() : "не задан"))
-				.withStyle(ChatFormatting.GRAY), false);
+		p.displayClientMessage(Component.literal("Микрофон: " + (Room6Judge.micName().isEmpty() ? "системный по умолчанию" : Room6Judge.micName())
+				+ " · Нажать [K] для настройки и проверки").withStyle(ChatFormatting.AQUA), false);
 	}
 
-	/** Вызывается из Room6Mic мгновенно, как только локальный Vosk или SPACE оценил строку! */
 	public static void onLocalLineGraded(int rNum, int tIdx, int lineIdx, int grade, String heardWord) {
 		if (rNum != roundNum) return;
 		if (tIdx >= 0 && tIdx < grades.length && lineIdx >= 0 && lineIdx < 4) {
 			if (grades[tIdx][lineIdx] < grade || grades[tIdx][lineIdx] == Room6Battle.GRADE_NONE) {
 				grades[tIdx][lineIdx] = grade;
+				if (tIdx < gradedAtNano.length) gradedAtNano[tIdx][lineIdx] = System.nanoTime();
 				spawnFly(grade);
 			}
 		}
@@ -220,15 +297,17 @@ public final class Room6BattleClient {
 		maxRounds = Math.max(1, p.maxRounds());
 		teamPts = p.teamPts();
 		vadimPts = p.vadimPts();
+		activeBeat = Room6Beats.byId(p.beatId());
+		serverRoundBeat = p.roundBeat();
+		serverBeatRecvNano = System.nanoTime();
 		subTick = p.subTick();
 		subDuration = Math.max(1, p.subDuration());
 		turnIndex = p.turnIndex();
 		activeMcName = p.activeMcName();
 		yourTurn = p.yourTurn();
 		roster = p.rosterText().isEmpty() ? new String[0] : p.rosterText().split("\\|");
-		vadimLines = p.vadimVerseText().isEmpty() ? new String[0] : p.vadimVerseText().split("\\|");
+		vadimRawLines = p.vadimVerseText().isEmpty() ? new String[0] : p.vadimVerseText().split("\\|");
 
-		// Разбираем все 4 рифмы каждого участника
 		if (p.allRhymesText().isEmpty()) {
 			allRhymes = new String[0][0];
 		} else {
@@ -240,12 +319,14 @@ public final class Room6BattleClient {
 			}
 		}
 
-		// Разбираем оценки всех строк всех участников и ловим новые оценки напарников для FLIES!
 		if (p.gradesText().isEmpty()) {
 			grades = new int[roster.length][4];
+			gradedAtNano = new long[roster.length][4];
 		} else {
 			String[] perMc = p.gradesText().split("\\|");
+			if (gradedAtNano.length != perMc.length) gradedAtNano = new long[perMc.length][4];
 			grades = new int[perMc.length][4];
+			long now = System.nanoTime();
 			for (int i = 0; i < perMc.length; i++) {
 				String[] gs = perMc[i].split(",");
 				for (int j = 0; j < 4; j++) {
@@ -255,7 +336,10 @@ public final class Room6BattleClient {
 					}
 					grades[i][j] = val;
 					int old = (i < prevGrades.length && j < prevGrades[i].length) ? prevGrades[i][j] : 0;
-					if (val > 0 && old == 0 && !yourTurn) spawnFly(val);
+					if (val > 0 && old == 0) {
+						gradedAtNano[i][j] = now;
+						if (!yourTurn) spawnFly(val);
+					}
 				}
 			}
 		}
@@ -267,53 +351,121 @@ public final class Room6BattleClient {
 		verdictComment = p.verdictComment();
 		judgeOnline = p.judgeOnline();
 
+		// Новый раунд: запускаем новый бит И сразу прогреваем микрофон + Vosk (заранее до хода MC!)
 		if (subPhase == Room6Battle.SUB_COUNTIN && (prevSub != Room6Battle.SUB_COUNTIN || roundNum != lastRound)) {
 			lastRound = roundNum;
 			FLIES.clear();
 			shownAcc = 0.33f;
-			Room6BeatPlayer.restart();
+			coldSinceNano = 0L;
+			lastNoteBeat = Integer.MIN_VALUE;
+			gradedAtNano = new long[roster.length][4];
+			Room6BeatPlayer.startBeat(activeBeat);
+
+			int myIdx = findMyRosterIndex();
+			if (myIdx >= 0 && myIdx < allRhymes.length) {
+				Room6Mic.startRoundSession(roundNum, myIdx, activeBeat, allRhymes[myIdx]);
+			}
 		}
 
-		// Старт/стоп записи микрофона + Vosk на ход ЭТОГО игрока!
-		if (yourTurn && !wasYourTurn) {
-			String[] myRhymes = (turnIndex >= 0 && turnIndex < allRhymes.length) ? allRhymes[turnIndex] : new String[4];
-			Room6Mic.startCapture(roundNum, turnIndex, myRhymes);
-		} else if (!yourTurn && wasYourTurn) {
-			Room6Mic.finishAndSend();
+		if (subPhase == Room6Battle.SUB_JUDGING && prevSub != Room6Battle.SUB_JUDGING) {
+			Room6Mic.finishRoundSession();
 		}
-		wasYourTurn = yourTurn;
 
 		if (subPhase == Room6Battle.SUB_NONE) {
 			Room6Mic.abort();
 			Room6BeatPlayer.stop();
 			FLIES.clear();
+			lastRound = -1;
 		}
 	}
 
-	public static void tick(Minecraft mc) {
-		// Предзагружаем локальный русский Vosk сразу при входе в Комнату 6!
-		if (ClientZone.room6() && mc.player != null && !Room6Vosk.isReady() && !Room6Vosk.isLoading() && Room6Vosk.error().isEmpty()) {
-			Room6Vosk.preloadAsync();
+	private static int findMyRosterIndex() {
+		Minecraft mc = Minecraft.getInstance();
+		if (mc.player == null) return -1;
+		String me = mc.player.getName().getString();
+		for (int i = 0; i < roster.length; i++) {
+			if (me.equals(roster[i])) return i;
 		}
+		return -1;
+	}
 
-		if (!ClientZone.room6() || mc.player == null || Room6Client.phase() != Room6.PHASE_BATTLE) {
-			if (subPhase != Room6Battle.SUB_NONE || Room6Mic.isRecording()) {
+	/** Непрерывная доля текущего раунда: локальные аудио-часы Room6BeatPlayer (с мягкой страховкой от рассинхрона). */
+	private static double currentBeatPos() {
+		double local = Room6BeatPlayer.beatPos();
+		if (serverBeatRecvNano > 0L) {
+			double est = serverRoundBeat + Math.max(0.0, (System.nanoTime() - serverBeatRecvNano) / 1_000_000_000.0) / activeBeat.beatLength();
+			// Если игрок подключился посреди раунда и локальный бит отстаёт > 2 долей — используем серверную оценку
+			if (Math.abs(local - est) > 2.2) return est;
+		}
+		return Math.max(0.0, local);
+	}
+
+	public static void tick(Minecraft mc) {
+		if (!ClientZone.room6() || mc.player == null) {
+			keyKWasDown = false;
+			if (subPhase != Room6Battle.SUB_NONE || Room6Mic.isActive()) {
 				subPhase = Room6Battle.SUB_NONE;
-				wasYourTurn = false;
 				Room6Mic.abort();
 				Room6BeatPlayer.stop();
 			}
 			return;
 		}
+
+		// Предзагружаем русский Vosk сразу при входе в Комнату 6!
+		if (!Room6Vosk.isReady() && !Room6Vosk.isLoading() && Room6Vosk.error().isEmpty()) {
+			Room6Vosk.preloadAsync();
+		}
+
+		// Горячая клавиша [K] в Комнате 6 — открывает экран настройки и проверки микрофона!
+		if (mc.screen == null) {
+			boolean kDown = GLFW.glfwGetKey(mc.getWindow().handle(), GLFW.GLFW_KEY_K) == GLFW.GLFW_PRESS;
+			if (kDown && !keyKWasDown) {
+				openMicScreen();
+			}
+			keyKWasDown = kDown;
+		} else {
+			keyKWasDown = false;
+		}
+
+		if (Room6Client.phase() != Room6.PHASE_BATTLE) {
+			if (subPhase != Room6Battle.SUB_NONE || Room6Mic.isActive()) {
+				subPhase = Room6Battle.SUB_NONE;
+				Room6Mic.abort();
+				Room6BeatPlayer.stop();
+			}
+			return;
+		}
+
 		localTicks++;
 		if (subPhase != Room6Battle.SUB_NONE) subTick++;
 
 		boolean beatOn = subPhase == Room6Battle.SUB_COUNTIN
 				|| subPhase == Room6Battle.SUB_VADIM
 				|| subPhase == Room6Battle.SUB_PLAYER_TURN;
-		Room6BeatPlayer.setActive(mc, beatOn, subPhase == Room6Battle.SUB_VADIM);
+		Room6BeatPlayer.setActive(mc, beatOn, false);
 
-		// Запасная клавиша SPACE на 4-ю долю (если микрофон не открылся)
+		// BattleFx: музыкальные ноты над MC Вадимом на 1-ю и 3-ю долю каждого такта!
+		if (subPhase == Room6Battle.SUB_VADIM && mc.level != null) {
+			double bp = currentBeatPos();
+			int bInt = (int) Math.floor(bp);
+			if (bInt != lastNoteBeat && bInt >= Room6Battle.VADIM_START_BEAT) {
+				lastNoteBeat = bInt;
+				int mod = Math.floorMod(bInt, 4);
+				if (mod == 0 || mod == 2) {
+					int n = (mod == 0) ? 3 : 1;
+					for (int i = 0; i < n; i++) {
+						double ox = (mc.level.random.nextDouble() - 0.5) * 1.4;
+						double oz = (mc.level.random.nextDouble() - 0.5) * 1.4;
+						double col = mc.level.random.nextInt(25) / 24.0;
+						mc.level.addParticle(ParticleTypes.NOTE,
+								Room6Arena.VADIM_POS.x + ox, Room6Arena.VADIM_POS.y + 2.4, Room6Arena.VADIM_POS.z + oz,
+								col, 0.0, 0.0);
+					}
+				}
+			}
+		}
+
+		// Запасной режим SPACE на 4-ю долю (если микрофон не открылся)
 		if (yourTurn && mc.screen == null) {
 			boolean down = GLFW.glfwGetKey(mc.getWindow().handle(), GLFW.GLFW_KEY_SPACE) == GLFW.GLFW_PRESS;
 			if (down && !spaceWasDown) Room6Mic.onSpaceTap();
@@ -323,7 +475,7 @@ public final class Room6BattleClient {
 		}
 	}
 
-	// ======================================================================= SHOWHUD РЕНДЕР (1-в-1 FreestyleBattle!)
+	// ======================================================================= SHOWHUD 1-в-1 РЕНДЕР
 
 	public static void render(GuiGraphics g, DeltaTracker dt) {
 		if (!ClientZone.room6() || Room6Client.phase() != Room6.PHASE_BATTLE || subPhase == Room6Battle.SUB_NONE) return;
@@ -343,79 +495,60 @@ public final class Room6BattleClient {
 		g.fill(0, 0, w, topBar, 0xFF000000);
 		g.fill(0, h - botBar, w, h, 0xFF000000);
 
-		// 2. Иней по углам экрана (frost_corner.png) при высокой точности COLD!
-		if (shownAcc > 0.62f && subPhase != Room6Battle.SUB_COUNTIN && subPhase != Room6Battle.SUB_DEFEAT) {
+		// 2. Иней по углам экрана (frost_corner.png) при высокой точности COLD (<= -35°)!
+		int deg = degrees(shownAcc);
+		if (deg <= -35 && subPhase != Room6Battle.SUB_COUNTIN && subPhase != Room6Battle.SUB_DEFEAT) {
 			int frSize = Math.min(84, Math.max(48, w / 8));
 			g.blit(RenderPipelines.GUI_TEXTURED, TEX_FROST, 0, topBar, 0f, 0f, frSize, frSize, 64, 64, 64, 64);
 		}
 
-		// 3. Заставка VERSUS (первые 24 тика SUB_COUNTIN) + отсчёт 3..2..1
+		double beat = currentBeatPos();
+
+		// 3. COUNTIN: Beats 0..4 — заставка VERSUS, Beats 4..8 — отсчёт 3..2..1..ПОГНАЛИ!
 		if (subPhase == Room6Battle.SUB_COUNTIN) {
-			if (subTick < 26) {
+			if (beat < 4.0) {
 				renderVersusSplash(g, font, w, h, topBar, botBar);
 				return;
 			}
 			renderHeader(g, font, w, topBar + 4);
-			int step = (subTick - 24) / 12;
+			int step = (int) Math.floor(beat - 4.0);
 			String txt = step <= 0 ? "3" : step == 1 ? "2" : step == 2 ? "1" : "ПОГНАЛИ!";
-			float sc = step < 3 ? 3.2f : 2.1f;
+			float frac = (float) (beat - Math.floor(beat));
+			float pop = 1.0f + 0.35f * (float) Math.pow(1.0f - frac, 3.0);
+			float sc = (step < 3 ? 3.0f : 2.1f) * pop;
 			drawCenteredScaled(g, font, sans(txt), w / 2f, h * 0.40f, sc, step < 3 ? COL_GOLD : COL_PLAYER);
 			return;
 		}
 
-		// 4. Общий хедер со ВСЕМИ участниками (Дима + Андрей [+ Саня] VS MC ВАДИМ · Раунд X/3 · Счёт)
+		// 4. Общий хедер со всеми участниками + название бита + BPM + счёт
 		renderHeader(g, font, w, topBar + 4);
 
-		// 5. Центральные фазы: Судья / Вердикт / Поражение
+		// 5. Правый пиксельный термометр ShowHud (renderThermo — оригинальные пропорции 53×188!)
+		int thermoLeft = renderThermometer(g, font, w, h, topBar, botBar, nowNano);
+
+		// 6. Центральные фазы: Судья / Вердикт / Поражение
 		if (subPhase == Room6Battle.SUB_JUDGING) {
 			String dots = ".".repeat((localTicks / 7) % 4);
-			renderBadge(g, font, "СУДЬЯ СЧИТАЕТ БАЛЛЫ" + dots, w / 2, topBar + 28, COL_GOLD, COL_GOLD, 1.1f);
-			renderThermometer(g, font, w - 42, Math.max(topBar + 36, h / 2 - 64), 120);
+			renderBadge(g, font, "СУДЬЯ СЧИТАЕТ БАЛЛЫ" + dots, w / 2, topBar + 28, COL_GOLD, COL_GOLD, 1.05f);
 			return;
 		}
 		if (subPhase == Room6Battle.SUB_VERDICT || subPhase == Room6Battle.SUB_DEFEAT) {
 			renderVerdictCard(g, font, w, h, subPhase == Room6Battle.SUB_DEFEAT);
-			renderThermometer(g, font, w - 42, Math.max(topBar + 36, h / 2 - 64), 120);
 			return;
 		}
 
-		// 6. Баннер чей сейчас ход (как в ShowHud renderBanner!)
-		String bannerTxt;
-		int bannerCol;
-		if (subPhase == Room6Battle.SUB_VADIM) {
-			bannerTxt = "ХОД: MC ВАДИМ (СЛУШАЙТЕ!)";
-			bannerCol = COL_MOB;
-		} else if (yourTurn) {
-			String voskTag = Room6Vosk.isReady() ? " · VOSK" : (Room6Vosk.isLoading() ? " · VOSK..." : " · SPACE");
-			bannerTxt = "ТВОЙ ХОД! · ГОВОРИ РИФМУ НА 4-Ю ДОЛЮ" + voskTag;
-			bannerCol = COL_PLAYER;
-		} else if (subPhase == Room6Battle.SUB_PLAYER_TURN && subTick < Room6Battle.TURN_LEAD_TICKS) {
-			bannerTxt = "СЛЕДУЮЩИЙ MC: " + activeMcName + " · ПРИГОТОВЬСЯ!";
-			bannerCol = COL_GOLD;
-		} else {
-			bannerTxt = "ЧИТАЕТ: " + activeMcName;
-			bannerCol = COL_PARTNER;
-		}
-		renderBadge(g, font, bannerTxt, w / 2, topBar + 26, bannerCol, bannerCol, 0.85f);
+		// 7. ФИРМЕННАЯ 4-ДОЛЬНАЯ СЕТКА SHOWHUD (3 клетки + 4-я доля = плашка рифмы + прыгающий шарик!)
+		renderShowHudGrid(g, font, w, h, botBar, thermoLeft, beat, nowNano);
 
-		// 7. ФИРМЕННАЯ НИЖНЯЯ 5-СТРОЧНАЯ КАРАОКЕ-СЕТКА SHOWHUD (ВСЕ 2–3 MC + ВАДИМ + ШАРИК!)
-		int gridRight = renderKaraokeGrid(g, font, w, h, botBar);
-
-		// 8. ФИРМЕННЫЙ ПИКСЕЛЬНЫЙ ТЕРМОМЕТР СПРАВА ОТ СЕТКИ (thermo.png + cold.png + hot.png + icicles.png!)
-		int thX = Math.min(w - 42, gridRight + 10);
-		int thH = Math.min(130, Math.max(88, h - topBar - botBar - 86));
-		int thY = h - botBar - thH - 22;
-		renderThermometer(g, font, thX, thY, thH);
-
-		// 9. Улетающие оценки FLIES (COLD! / ХОЛОДНО / МИМО)
-		renderFlies(g, font, thX - 10, thY + 14, nowNano);
+		// 8. Улетающие оценки FLIES в сторону термометра
+		renderFlies(g, font, thermoLeft - 12, h / 2, nowNano);
 	}
 
 	private static void renderVersusSplash(GuiGraphics g, Font font, int w, int h, int topBar, int botBar) {
-		g.fill(0, topBar, w, h - botBar, 0xAA080810);
+		g.fill(0, topBar, w, h - botBar, 0xAA080610);
 		String team = roster.length == 0 ? "КОМАНДА" : String.join(" + ", roster);
 		if (team.length() > 26) team = team.substring(0, 26);
-		float cy = h * 0.45f;
+		float cy = h * 0.44f;
 		drawCenteredScaled(g, font, sans(team), w * 0.27f, cy - 8, 1.35f, COL_PLAYER);
 		drawCenteredScaled(g, font, mono(roster.length + " MC · ПО 4 РИФМЫ"), w * 0.27f, cy + 12, 0.78f, 0xFF9EA4C2);
 
@@ -425,8 +558,8 @@ public final class Room6BattleClient {
 		drawCenteredScaled(g, font, sans("MC ВАДИМ"), w * 0.74f, cy - 8, 1.45f, COL_MOB);
 		drawCenteredScaled(g, font, mono("ХОЗЯИН КЛУБА «ТРОН»"), w * 0.74f, cy + 12, 0.78f, 0xFF9EA4C2);
 
-		renderBadge(g, font, "РАУНД " + roundNum + " / " + maxRounds + " · 99.89 BPM · ПО 4 РИФМЫ",
-				w / 2, h - botBar - 30, COL_GOLD, COL_GOLD, 0.88f);
+		renderBadge(g, font, "РАУНД " + roundNum + " / " + maxRounds + "  ·  БИТ: " + activeBeat.label().toUpperCase(),
+				w / 2, h - botBar - 30, COL_GOLD, COL_GOLD, 0.85f);
 	}
 
 	private static void renderHeader(GuiGraphics g, Font font, int w, int y) {
@@ -435,207 +568,461 @@ public final class Room6BattleClient {
 		for (int i = 0; i < roster.length; i++) {
 			if (i > 0) parts.add(mono(" + ").withStyle(st -> st.withColor(0xFFFFFF)));
 			String nm = roster[i];
-			int col = nm.equals(myName) ? 0xC8B278 : (i % 2 == 1 ? 0x8FA8C8 : 0x7CE0B0);
+			int col = nm.equals(myName) ? 0x6EE6FF : (i % 2 == 1 ? 0x8C9CFF : 0x7CE0B0);
 			parts.add(sans(nm).withStyle(st -> st.withColor(col)));
 		}
-		if (parts.isEmpty()) parts.add(sans("КОМАНДА").withStyle(st -> st.withColor(0xC8B278)));
+		if (parts.isEmpty()) parts.add(sans("КОМАНДА").withStyle(st -> st.withColor(0x6EE6FF)));
 		parts.add(sans("  VS  ").withStyle(st -> st.withColor(COL_GOLD & 0xFFFFFF)));
 		parts.add(sans("MC ВАДИМ").withStyle(st -> st.withColor(COL_MOB & 0xFFFFFF)));
-		parts.add(mono("  ·  РАУНД " + roundNum + "/" + maxRounds + "  ·  ").withStyle(st -> st.withColor(0x9499B5)));
+		parts.add(mono("  ·  Р" + roundNum + "/" + maxRounds + " · " + Math.round(activeBeat.bpm()) + " BPM  ·  ")
+				.withStyle(st -> st.withColor(0xA49EC4)));
 		parts.add(sans(teamPts + " : " + vadimPts).withStyle(st -> st.withColor(0xFFFFFF)));
 
-		float sc = 0.85f;
+		float sc = 0.82f;
 		float totalW = 0f;
 		for (Component c : parts) totalW += font.width(c) * sc;
-		int bw = Math.round(totalW) + 20;
+		int bw = Math.round(totalW) + 18;
 		int bx = (w - bw) / 2;
-		int bh = 17;
+		int bh = 16;
 		g.fill(bx - 1, y - 1, bx + bw + 1, y + bh + 1, COL_EDGE);
 		g.fill(bx, y, bx + bw, y + bh, COL_PANEL);
 
-		float cx = bx + 10;
+		float cx = bx + 9;
 		for (Component c : parts) {
-			drawScaled(g, font, c, cx, y + 4.5f, sc, 0xFFFFFFFF);
+			drawScaled(g, font, c, cx, y + 4f, sc, 0xFFFFFFFF);
 			cx += font.width(c) * sc;
 		}
 	}
 
-	private static int renderKaraokeGrid(GuiGraphics g, Font font, int w, int h, int botBar) {
+	private static void renderShowHudGrid(GuiGraphics g, Font font, int w, int h, int botBar,
+			int thermoLeft, double beat, long nowNano) {
 		String myName = Minecraft.getInstance().player != null ? Minecraft.getInstance().player.getName().getString() : "";
 
-		// Собираем единую ленту всех строк раунда: 4 строки Вадима + 4 строки КАЖДОГО MC!
+		// Собираем ленту ВСЕХ строк раунда: 4 строки Вадима + 4 строки КАЖДОГО MC!
 		List<TapeRow> rows = new ArrayList<>();
 		for (int i = 0; i < 4; i++) {
-			String line = i < vadimLines.length ? vadimLines[i] : "...";
-			String last = extractLastWord(line);
-			rows.add(new TapeRow(true, -1, i, "ВАДИМ", COL_MOB, line, last, COL_MOB_PLATE, 0));
+			String raw = i < vadimRawLines.length ? vadimRawLines[i] : "...~...~...~РИФМА";
+			String[] segs = raw.split("~", -1);
+			String[] c3 = {
+					segs.length > 0 ? segs[0].trim() : "",
+					segs.length > 1 ? segs[1].trim() : "",
+					segs.length > 2 ? segs[2].trim() : ""
+			};
+			String rhyme = segs.length > 3 ? segs[3].trim().toUpperCase() : extractLastWord(raw);
+			rows.add(new TapeRow(true, -1, i, "MC ВАДИМ", false, COL_MOB,
+					c3, rhyme, COL_MOB_PLATE, 0, 0L, Room6Battle.VADIM_START_BEAT + i * 4.0));
 		}
 		for (int m = 0; m < roster.length; m++) {
 			String nm = roster[m];
 			boolean me = nm.equals(myName);
-			String tag = me ? "ТЫ" : (nm.length() > 7 ? nm.substring(0, 7) : nm);
 			int mcCol = me ? COL_PLAYER : (m % 2 == 1 ? COL_PARTNER : COL_PARTNER2);
 			for (int j = 0; j < 4; j++) {
 				String rw = (m < allRhymes.length && j < allRhymes[m].length) ? allRhymes[m][j] : "РИФМА";
 				int gr = (m < grades.length && j < grades[m].length) ? grades[m][j] : 0;
-				// 2 рифмовые пары на каждого MC (0-1 и 2-3) со своими фирменными цветами RHYME_COLS!
-				int pairColor = RHYME_COLS[(m * 2 + (j / 2)) % RHYME_COLS.length];
-				rows.add(new TapeRow(false, m, j, tag, mcCol, "", rw, pairColor, gr));
+				long gAt = (m < gradedAtNano.length && j < gradedAtNano[m].length) ? gradedAtNano[m][j] : 0L;
+				int pairCol = RHYME_COLS[(m * 2 + (j / 2)) % RHYME_COLS.length];
+				double sBeat = Room6Battle.PLAYERS_START_BEAT + (m * 4 + j) * 4.0;
+				rows.add(new TapeRow(false, m, j, nm, me, mcCol, null, rw, pairCol, gr, gAt, sBeat));
+			}
+		}
+		if (rows.isEmpty()) return;
+
+		boolean started = beat >= Room6Battle.COUNTIN_BEATS;
+		int activeIdx = started ? (int) Math.floor((beat - Room6Battle.COUNTIN_BEATS) / 4.0) : 0;
+		activeIdx = Math.max(0, Math.min(rows.size() - 1, activeIdx));
+		double beatInRow = started ? (beat - rows.get(activeIdx).startBeat()) : -1.0;
+
+		// Плавный скролл ShowHud на последних 0.5 долях строки (3.5 .. 4.0)!
+		double scrollOffset = 0.0;
+		if (started && activeIdx < rows.size() - 1 && beatInRow > 3.5) {
+			scrollOffset = smooth(Mth.clamp((beatInRow - 3.5) / 0.5, 0.0, 1.0));
+		}
+		double scrollRow = activeIdx + scrollOffset;
+
+		// Адаптивный масштаб сетки (чтобы НИКОГДА не налезала на термометр даже при GUI Scale 4!)
+		int availW = Math.max(220, thermoLeft - 24);
+		float gridScale = Math.min(1.0f, availW / (float) (GRID_W + 16));
+		int visibleRows = 5;
+		int gridH = visibleRows * ROW_STEP - 3; // 102 px
+		int screenGridW = Math.round(GRID_W * gridScale);
+		int screenGridH = Math.round(gridH * gridScale);
+
+		int gxScreen = Math.max(10, Math.min((w - screenGridW) / 2, thermoLeft - screenGridW - 14));
+		int gyScreen = h - botBar - screenGridH - 22;
+
+		g.pose().pushMatrix();
+		g.pose().translate(gxScreen, gyScreen);
+		g.pose().scale(gridScale, gridScale);
+
+		// Внешняя рамка и тёмная подложка сетки (в клубной фиолетово-тёмной гамме)
+		g.fill(-6, -6, GRID_W + 6, gridH + 6, COL_EDGE);
+		g.fill(-5, -5, GRID_W + 5, gridH + 5, COL_PANEL);
+
+		// Включаем scissor ровно по области сетки (в экранных координатах!)
+		int scL = Math.round(gxScreen - 8 * gridScale);
+		int scT = Math.round(gyScreen - 4 * gridScale);
+		int scR = Math.round(gxScreen + (GRID_W + 84) * gridScale);
+		int scB = Math.round(gyScreen + (gridH + 4) * gridScale);
+		g.enableScissor(scL, scT, scR, scB);
+
+		int baseRow = (int) Math.floor(scrollRow);
+		for (int r = baseRow; r <= baseRow + visibleRows; r++) {
+			if (r < 0) continue;
+			int ry = (int) Math.round((r - scrollRow) * ROW_STEP);
+			if (r >= rows.size()) {
+				drawGhostRow(g, 0, ry, r - rows.size());
+				continue;
+			}
+			TapeRow row = rows.get(r);
+			boolean isAct = started && r == activeIdx && beatInRow < 4.0;
+			boolean isPast = started && r < activeIdx;
+			if (row.mob()) {
+				drawMobRow(g, font, row, isAct, isPast, beatInRow, 0, ry);
+			} else {
+				drawPlayerRow(g, font, row, isAct, beatInRow, 0, ry, nowNano);
 			}
 		}
 
-		// Вычисляем текущую активную строку и позицию доли 0..4 внутри неё!
-		int activeRow;
-		double barBeat;
-		if (subPhase == Room6Battle.SUB_VADIM) {
-			int li = Math.min(3, subTick / Room6Battle.TICKS_PER_LINE);
-			activeRow = li;
-			barBeat = ((subTick % Room6Battle.TICKS_PER_LINE) / (double) Room6Battle.TICKS_PER_LINE) * 4.0;
+		g.disableScissor();
+
+		// Вкладки сверху над сеткой (точно как ShowHud tab()!)
+		TapeRow act = rows.get(activeIdx);
+		if (act.mob()) {
+			drawTab(g, font, "читает MC ВАДИМ", -6, -6, 0xFFFFFFFF, 0xFF9C2B3B);
+		} else if (!act.isMe()) {
+			drawTab(g, font, "читает " + act.ownerName(), -6, -6, 0xFFFFFFFF, 0xFF2E3D7A);
 		} else {
-			int lt = Math.max(0, subTick - Room6Battle.TURN_LEAD_TICKS);
-			int li = Math.min(3, lt / Room6Battle.TICKS_PER_LINE);
-			activeRow = 4 + turnIndex * 4 + li;
-			if (subTick < Room6Battle.TURN_LEAD_TICKS) {
-				barBeat = 0.0;
-			} else {
-				barBeat = ((lt % Room6Battle.TICKS_PER_LINE) / (double) Room6Battle.TICKS_PER_LINE) * 4.0;
-			}
-		}
-		activeRow = Math.max(0, Math.min(rows.size() - 1, activeRow));
-
-		// Адаптивные размеры под любой GUI Scale (от 320px до 640px+)
-		int visible = 5;
-		int rowH = 18;
-		int gap = 3;
-		int tagW = 46;
-		int cellsW = Math.min(170, Math.max(108, w - 210));
-		int wordW = Math.min(92, Math.max(66, (w - 170) / 4));
-		int gradeW = 50;
-		int gridW = tagW + 4 + cellsW + 4 + wordW + 4 + gradeW;
-		int gx = Math.max(8, (w - gridW - 46) / 2);
-		int gridH = visible * rowH + (visible - 1) * gap;
-		int gy = h - botBar - gridH - 12;
-
-		// Фон и рамка сетки (точные цвета FreestyleBattle!)
-		g.fill(gx - 6, gy - 6, gx + gridW + 6, gy + gridH + 6, COL_EDGE);
-		g.fill(gx - 5, gy - 5, gx + gridW + 5, gy + gridH + 5, COL_PANEL);
-
-		int startIdx = Math.max(0, Math.min(Math.max(0, rows.size() - visible), activeRow - 1));
-		int curCell = Math.min(3, (int) Math.floor(barBeat));
-		int cellGap = 2;
-		int cellW = (cellsW - cellGap * 3) / 4;
-
-		for (int v = 0; v < visible; v++) {
-			int idx = startIdx + v;
-			if (idx >= rows.size()) break;
-			TapeRow row = rows.get(idx);
-			int ry = gy + v * (rowH + gap);
-			boolean isAct = idx == activeRow;
-			boolean isPast = idx < activeRow;
-
-			// 1. Левый бейдж имени MC (сразу видно ВСЕХ игроков!)
-			g.fill(gx, ry, gx + tagW, ry + rowH, row.ownerCol);
-			g.fill(gx + 1, ry + 1, gx + tagW - 1, ry + rowH - 1, isAct ? row.ownerCol : COL_CELL);
-			drawCenteredFit(g, font, sans(row.ownerTag), gx + tagW / 2f, ry + 5.5f, tagW - 4, 0.72f,
-					isAct ? COL_INK : row.ownerCol, !isAct);
-
-			// 2. Средняя зона: текст Вадима или 4 клетки долей бита!
-			int cx0 = gx + tagW + 4;
-			if (row.mob) {
-				g.fill(cx0, ry, cx0 + cellsW, ry + rowH, isAct ? COL_MOB : COL_EDGE);
-				g.fill(cx0 + 1, ry + 1, cx0 + cellsW - 1, ry + rowH - 1, isAct ? 0xFF281C22 : COL_CELL);
-				drawFitLeft(g, font, sans(row.vadimText), cx0 + 4, ry + 5.5f, cellsW - 8, 0.72f,
-						isAct ? 0xFFFFF4E6 : 0xFF8B8FA8);
-			} else {
-				for (int c = 0; c < 4; c++) {
-					int bx = cx0 + c * (cellW + cellGap);
-					boolean lit = isAct && c <= curCell;
-					int bCol = (isAct && c == curCell) ? row.ownerCol : (c == 3 ? row.rhymeCol : 0xFF2C3048);
-					g.fill(bx, ry, bx + cellW, ry + rowH, bCol);
-					g.fill(bx + 1, ry + 1, bx + cellW - 1, ry + rowH - 1, lit ? COL_CELL_ON : COL_CELL);
-					String num = c == 3 ? "★" : String.valueOf(c + 1);
-					drawCenteredScaled(g, font, mono(num), bx + cellW / 2f, ry + 5.5f, 0.72f,
-							lit ? 0xFFFFFFFF : 0xFF555B7A);
-				}
-			}
-
-			// 3. Цветная табличка целевой рифмы справа (по рифмовым парам!)
-			int wx = cx0 + cellsW + 4;
-			g.fill(wx, ry, wx + wordW, ry + rowH, row.rhymeCol);
-			int plateBg = isAct ? row.rhymeCol : (isPast ? 0xFF222434 : COL_CELL);
-			g.fill(wx + 1, ry + 1, wx + wordW - 1, ry + rowH - 1, plateBg);
-			int wordCol = isAct ? COL_INK : (isPast ? 0xFF7D829E : row.rhymeCol);
-			drawCenteredFit(g, font, sans(row.rhymeWord), wx + wordW / 2f, ry + 5f, wordW - 6, 0.85f, wordCol, !isAct);
-
-			// 4. Правый слот: оценка (COLD / ХОЛОДНО / ПРОХЛАДНО / МИМО) или живой MIC-бар на активной строке!
-			int grx = wx + wordW + 4;
-			if (row.grade > 0) {
-				int gc = gradeColor(row.grade);
-				g.fill(grx, ry + 2, grx + gradeW, ry + rowH - 2, gc);
-				g.fill(grx + 1, ry + 3, grx + gradeW - 1, ry + rowH - 3, 0xFF161C2C);
-				drawCenteredFit(g, font, mono(gradeLabel(row.grade)), grx + gradeW / 2f, ry + 6f, gradeW - 4, 0.65f, gc, true);
-			} else if (isAct && !row.mob && yourTurn) {
-				g.fill(grx, ry + 4, grx + gradeW, ry + rowH - 4, 0xFF151824);
-				int fill = Math.round((gradeW - 2) * Mth.clamp(Room6Mic.level(), 0f, 1f));
-				int mc = Room6Mic.level() > 0.75f ? COL_RED : (Room6Mic.level() > 0.22f ? 0xFF4ADE80 : COL_PLAYER);
-				g.fill(grx + 1, ry + 5, grx + 1 + fill, ry + rowH - 5, mc);
-				String lbl = Room6Mic.lastError().isEmpty() ? "MIC" : "SPACE";
-				drawCenteredScaled(g, font, mono(lbl), grx + gradeW / 2f, ry + 6f, 0.62f, 0xFFFFFFFF);
-			}
-
-			// 5. ПРЫГАЮЩИЙ ЗОЛОТОЙ КАРАОКЕ-ШАРИК (ball.png) ПО ПАРАБОЛЕ РОВНО В 99.89 BPM!
-			if (isAct && !row.mob && subTick >= Room6Battle.TURN_LEAD_TICKS) {
-				int seg = Math.min(3, (int) Math.floor(barBeat));
-				double p = barBeat - seg;
-				float x0 = cx0 + seg * (cellW + cellGap) + cellW / 2f;
-				float x1 = seg < 3 ? (cx0 + (seg + 1) * (cellW + cellGap) + cellW / 2f) : (wx + wordW / 2f);
-				float bx = (float) (x0 + (x1 - x0) * p);
-				float arc = (float) (Math.sin(p * Math.PI) * 14.0);
-				int ballSz = 12;
-				int drawX = Math.round(bx - ballSz / 2f);
-				int drawY = Math.round(ry - 5 - arc - ballSz / 2f);
-				g.blit(RenderPipelines.GUI_TEXTURED, TEX_BALL, drawX, drawY, 0f, 0f, ballSz, ballSz, 16, 16, 16, 16);
+			drawTab(g, font, "СТРОКА " + (act.lineIdx() + 1) + "/4", -6, -6, 0xFFFFFFFF, 0xFF1E5D74);
+			int combo = currentCombo(act.mcIdx());
+			if (combo >= 2) {
+				String cTxt = "x" + combo + " КОМБО";
+				int cw = font.width(sans(cTxt)) + 10;
+				drawTab(g, font, cTxt, GRID_W + 6 - cw, -6, COL_INK, combo >= 4 ? 0xFFFF79FF : COL_GOLD);
 			}
 		}
 
-		// Подсказка услышанного Vosk слова прямо под сеткой (для удобства тестирования!)
-		if (yourTurn && !Room6Mic.lastHeardWord().isEmpty()) {
-			drawScaled(g, font, mono("слышу: " + Room6Mic.lastHeardWord()), gx, gy + gridH + 7, 0.65f, 0xFF8BE9FD);
+		// ПРЫГАЮЩИЙ ЗОЛОТОЙ КАРАОКЕ-ШАРИК (ball.png + 4 искры шлейфа — ровно на 4 доли!)
+		if (started && beatInRow >= 0.0 && beatInRow < 4.0) {
+			int actY = (int) Math.round((activeIdx - scrollRow) * ROW_STEP);
+			drawBall(g, rows, activeIdx, actY, beatInRow);
 		}
-		return gx + gridW + 6;
+
+		// Компактная живая строка микрофона прямо под сеткой (сразу видно уровень сигнала и слово Vosk!)
+		drawMicFooter(g, font, 0, gridH + 9);
+
+		g.pose().popMatrix();
 	}
 
-	private static void renderThermometer(GuiGraphics g, Font font, int x, int y, int h) {
-		int cardW = 34;
-		int border = shownAcc > 0.62f ? COL_PLAYER : (shownAcc < 0.35f ? COL_RED : COL_EDGE);
-		g.fill(x - 1, y - 16, x + cardW + 1, y + h + 28, border);
-		g.fill(x, y - 15, x + cardW, y + h + 27, COL_PANEL);
+	private static void drawMobRow(GuiGraphics g, Font font, TapeRow row, boolean active, boolean past,
+			double beatInRow, int x, int y) {
+		for (int c = 0; c < 3; c++) {
+			int cx = x + c * (CELL_W + CELL_GAP);
+			boolean hit = active && beatInRow >= c && beatInRow < c + 1;
+			boolean done = past || (active && beatInRow >= c + 1);
+			int bg = hit ? COL_MOB_CELL_ON : (active ? COL_MOB_CELL : COL_CELL);
+			g.fill(cx, y, cx + CELL_W, y + ROW_H, bg);
+			if (hit) g.fill(cx, y + ROW_H - 2, cx + CELL_W, y + ROW_H, COL_MOB);
 
-		// Иконки COLD сверху и HOT снизу (оригиналы 32×32!)
-		g.blit(RenderPipelines.GUI_TEXTURED, TEX_COLD, x + (cardW - 14) / 2, y - 13, 0f, 0f, 14, 14, 32, 32, 32, 32);
-		g.blit(RenderPipelines.GUI_TEXTURED, TEX_HOT, x + (cardW - 14) / 2, y + h + 2, 0f, 0f, 14, 14, 32, 32, 32, 32);
-
-		// Внутренний столбик термометра (растёт вверх к COLD при хороших попаданиях!)
-		int tubeX = x + 13, tubeY = y + 6, tubeW = 7, tubeH = h - 18;
-		g.fill(tubeX, tubeY, tubeX + tubeW, tubeY + tubeH, 0xFF141622);
-		int fillH = Math.max(6, Math.round(tubeH * Mth.clamp(shownAcc, 0.05f, 1.0f)));
-		int col = shownAcc > 0.65f ? COL_ICE : (shownAcc > 0.38f ? COL_GOLD : COL_RED);
-		g.fill(tubeX, tubeY + tubeH - fillH, tubeX + tubeW, tubeY + tubeH, col);
-		// Колба снизу
-		g.fill(x + 11, y + h - 13, x + 22, y + h - 4, col);
-
-		// Пиксельный контур термометра (thermo.png 24×128)
-		g.blit(RenderPipelines.GUI_TEXTURED, TEX_THERMO, x + 6, y + 2, 0f, 0f, 22, h - 2, 24, 128, 24, 128);
-
-		// Сосульки (icicles.png) поверх карточки, когда разносим Вадима!
-		if (shownAcc > 0.65f) {
-			g.blit(RenderPipelines.GUI_TEXTURED, TEX_ICICLES, x, y - 16, 0f, 0f, cardW, 9, 64, 16, 64, 16);
+			String txt = (row.mobCells() != null && c < row.mobCells().length) ? row.mobCells()[c] : "";
+			if (!txt.isEmpty()) {
+				int col = hit ? COL_GOLD : (done ? 0xFF7E8298 : (active ? 0xFFFFFFFF : 0xFFD8DAE8));
+				float pop = hit ? (1.0f + 0.14f * (float) Math.pow(1.0 - (beatInRow - c), 3.0)) : 1.0f;
+				drawCellText(g, font, txt, cx, y, CELL_W, col, pop);
+			}
 		}
 
-		// Температура (+40° .. −273°)
-		int deg = Math.round(40f - shownAcc * 313f);
-		String dTxt = (deg > 0 ? "+" : "") + deg + "°";
-		drawCenteredScaled(g, font, mono(dTxt), x + cardW / 2f, y + h + 18, 0.72f, col);
+		// 4-я доля — цветная рифмовая плашка Вадима (попает на 4-ю долю!)
+		boolean onRhyme = active && beatInRow >= 3.0;
+		float pScale = onRhyme ? (1.0f + 0.24f * (float) Math.max(0.0, 1.0 - (beatInRow - 3.0) * 2.5)) : 1.0f;
+		drawPlate(g, font, row.rhymeWord(), x + CELLS_TOTAL_W + CELL_GAP, y, row.rhymeCol(), pScale, 0f, 0);
+
+		if (active) {
+			drawOutline(g, x - 1, y - 1, x + GRID_W + 1, y + ROW_H + 1, COL_MOB);
+		}
+	}
+
+	private static void drawPlayerRow(GuiGraphics g, Font font, TapeRow row, boolean active,
+			double beatInRow, int x, int y, long nowNano) {
+		boolean partner = !row.isMe();
+		boolean showOwnerInCell0 = !active && roster.length > 1;
+
+		// 1. РОВНО 3 КЛЕТКИ ДОЛЕЙ СЛЕВА (доля 1, доля 2, доля 3)!
+		for (int c = 0; c < 3; c++) {
+			int cx = x + c * (CELL_W + CELL_GAP);
+			int bg = active ? (partner ? COL_CELL_PARTNER : COL_CELL_ON) : COL_CELL;
+			g.fill(cx, y, cx + CELL_W, y + ROW_H, bg);
+
+			boolean hit = active && beatInRow >= c && beatInRow < c + 1;
+			if (!showOwnerInCell0 || c > 0) {
+				int rad = hit ? 3 : 2;
+				int dotX = cx + CELL_W / 2;
+				int dotY = y + ROW_H / 2;
+				int dotCol = hit ? (partner ? row.ownerCol() : COL_GOLD) : 0xFF6A7088;
+				g.fill(dotX - rad, dotY - rad, dotX + rad, dotY + rad, dotCol);
+			}
+			if (partner && hit) {
+				g.fill(cx, y + ROW_H - 2, cx + CELL_W, y + ROW_H, row.ownerCol());
+			}
+		}
+
+		// В неактивных строках в 1-й клетке показываем имя MC (как в duo-режиме ShowHud!)
+		if (showOwnerInCell0) {
+			String lbl = row.isMe() ? "ТЫ" : row.ownerName();
+			drawCellText(g, font, lbl, x, y, CELL_W, row.ownerCol(), 1.0f);
+		}
+
+		// 2. 4-Я ДОЛЯ = ЦВЕТНАЯ ПЛАШКА С ЦЕЛЕВОЙ РИФМОЙ СПРАВА!
+		int plateCol = row.rhymeCol();
+		float pScale = 1.0f;
+		float shakeX = 0f;
+		int glowAlpha = 0;
+
+		if (row.grade() != Room6Battle.GRADE_NONE && row.gradedNano() > 0L) {
+			float age = (nowNano - row.gradedNano()) / 1_000_000_000.0f;
+			if (row.grade() == Room6Battle.GRADE_MISS) {
+				plateCol = 0xFFE04848;
+				shakeX = (float) (Math.sin(age * 70.0) * 4.0 * Math.max(0.0, 1.0 - age / 0.45));
+			} else {
+				pScale = 1.0f + 0.35f * Math.max(0f, 1.0f - age / 0.30f);
+				if (age < 0.15f) glowAlpha = Math.round((1.0f - age / 0.15f) * 72f);
+			}
+		} else if (active) {
+			double frac = beatInRow - Math.floor(beatInRow);
+			pScale = 1.0f + 0.06f * (float) Math.pow(1.0 - frac, 3.0);
+		}
+
+		drawPlate(g, font, row.rhymeWord(), x + CELLS_TOTAL_W + CELL_GAP, y, plateCol, pScale, shakeX, glowAlpha);
+
+		// Бейдж оценки справа от плашки (COLD! / ХОЛОДНО / ПРОХЛАДНО / МИМО)
+		if (row.grade() != Room6Battle.GRADE_NONE) {
+			drawGradeBadge(g, font, row.grade(), x + GRID_W + 6, y);
+		}
+
+		if (active) {
+			drawOutline(g, x - 1, y - 1, x + GRID_W + 1, y + ROW_H + 1, partner ? row.ownerCol() : 0xFFFFFFFF);
+		}
+	}
+
+	private static void drawGhostRow(GuiGraphics g, int x, int y, int dist) {
+		int a = (int) Math.round(180.0 * Math.max(0.0, 1.0 - 0.32 * (dist + 1)));
+		if (a <= 0) return;
+		int col = (a << 24) | 0x1B1928;
+		for (int c = 0; c < 3; c++) {
+			int cx = x + c * (CELL_W + CELL_GAP);
+			g.fill(cx, y, cx + CELL_W, y + ROW_H, col);
+		}
+		g.fill(x + CELLS_TOTAL_W + CELL_GAP, y, x + GRID_W, y + ROW_H, col);
+	}
+
+	/** Фирменная 3D-плашка рифмы ShowHud (128×18 px с тёмной нижней фаской, зумом и тряской!). */
+	private static void drawPlate(GuiGraphics g, Font font, String word, int x, int y,
+			int color, float scale, float shakeX, int glowAlpha) {
+		float cx = x + PLATE_W / 2f + shakeX;
+		float cy = y + ROW_H / 2f;
+		if (glowAlpha > 0) {
+			g.fill(x - 4, y - 4, x + PLATE_W + 4, y + ROW_H + 4, (glowAlpha << 24) | (color & 0xFFFFFF));
+		}
+		g.pose().pushMatrix();
+		g.pose().translate(cx, cy);
+		g.pose().scale(scale, scale);
+
+		int hw = PLATE_W / 2, hh = ROW_H / 2;
+		g.fill(-hw, -hh, hw, hh, 0xFF000000 | (color & 0xFFFFFF));
+		g.fill(-hw, hh - 2, hw, hh, 0xFF000000 | darker(color));
+
+		Component comp = sans(word);
+		float sc = Math.min(1.45f, 118.0f / Math.max(1f, font.width(comp)));
+		g.pose().scale(sc, sc);
+		g.drawString(font, comp, -font.width(comp) / 2, -4, COL_INK, false);
+		g.pose().popMatrix();
+	}
+
+	private static void drawGradeBadge(GuiGraphics g, Font font, int grade, int x, int y) {
+		String lbl = gradeLabel(grade);
+		int col = gradeColor(grade);
+		boolean hasIcon = grade == Room6Battle.GRADE_COLD || grade == Room6Battle.GRADE_MISS;
+		int tw = font.width(mono(lbl));
+		int bw = tw + (hasIcon ? 18 : 8);
+		g.fill(x, y + 1, x + bw, y + ROW_H - 1, 0xE614111E);
+		g.fill(x, y + 1, x + 2, y + ROW_H - 1, col);
+		int tx = x + 4;
+		if (hasIcon) {
+			Identifier ic = grade == Room6Battle.GRADE_COLD ? TEX_COLD : TEX_HOT;
+			g.blit(RenderPipelines.GUI_TEXTURED, ic, tx, y + 4, 0f, 0f, 10, 10, 32, 32, 32, 32);
+			tx += 12;
+		}
+		drawScaled(g, font, mono(lbl), tx, y + 5.5f, 0.78f, col);
+	}
+
+	/** 1-в-1 порт ShowHud.ball + ShowHud.ballPos: 4-дольная дуга + 4 искры шлейфа! */
+	private static void drawBall(GuiGraphics g, List<TapeRow> rows, int actIdx, int actY, double beatInRow) {
+		for (int t = 4; t >= 0; t--) {
+			double b = beatInRow - 0.045 * t;
+			int ri = actIdx;
+			int ry = actY;
+			if (b < 0.0) {
+				if (actIdx == 0) continue;
+				ri = actIdx - 1;
+				ry = actY - ROW_STEP;
+				b += 4.0;
+			}
+			float[] pos = ballPos(rows, ri, ry, ry + ROW_STEP, b);
+			if (t == 0) {
+				int sz = 10;
+				g.blit(RenderPipelines.GUI_TEXTURED, TEX_BALL,
+						Math.round(pos[0] - sz / 2f), Math.round(pos[1] - sz / 2f),
+						0f, 0f, sz, sz, 16, 16, 16, 16);
+			} else {
+				int r = Math.max(1, 4 - t);
+				int a = Math.max(24, 176 - t * 37);
+				int col = (a << 24) | 0xFF8C1E;
+				int bx = Math.round(pos[0]), by = Math.round(pos[1]);
+				g.fill(bx - r, by - r, bx + r, by + r, col);
+			}
+		}
+	}
+
+	private static float cellCenterX(int cellIdx) {
+		return cellIdx * (CELL_W + CELL_GAP) + CELL_W / 2f;
+	}
+
+	private static float restY(TapeRow row, int rowY) {
+		return row.mob() ? (rowY - 1f) : (rowY + 9f);
+	}
+
+	/** Точная траектория шарика: 0→1→2→ПЛАШКА (3)→следующая строка cell 0! */
+	private static float[] ballPos(List<TapeRow> rows, int ri, int rowY, int nextRowY, double b) {
+		int seg = Math.max(0, Math.min(3, (int) Math.floor(b)));
+		double p = b - seg;
+		float plateX = CELLS_TOTAL_W + CELL_GAP + PLATE_W / 2f;
+		float plateY = rowY - 2f;
+		float rY = restY(rows.get(ri), rowY);
+
+		if (seg >= 3) {
+			// Доля 3..4: перелёт с плашки рифмы на 1-ю клетку следующей строки!
+			if (ri + 1 >= rows.size()) {
+				float hop = (float) Math.sin(Math.min(1.0, p * 2.0) * Math.PI) * 4.0f;
+				return new float[]{plateX, plateY - hop};
+			}
+			float nextX = cellCenterX(0);
+			float nextY = restY(rows.get(ri + 1), nextRowY);
+			float x = (float) Mth.lerp(smooth(p), plateX, nextX);
+			float y = (float) Mth.lerp(p, plateY, nextY) - (float) Math.sin(p * Math.PI) * 18.0f;
+			return new float[]{x, y};
+		}
+
+		float x0 = cellCenterX(seg);
+		boolean toPlate = (seg == 2); // прыжок с 3-й клетки прямо на 4-ю долю (плашку рифмы)!
+		float x1 = toPlate ? plateX : cellCenterX(seg + 1);
+		float y1 = toPlate ? plateY : rY;
+		float x = (float) Mth.lerp(p, x0, x1);
+		float y = (float) Mth.lerp(p, rY, y1) - (float) Math.sin(p * Math.PI) * 13.0f;
+		return new float[]{x, y};
+	}
+
+	/** Компактная живая строка микрофона и Vosk прямо под сеткой. */
+	private static void drawMicFooter(GuiGraphics g, Font font, int x, int y) {
+		int barW = 54, barH = 7;
+		g.fill(x - 1, y - 1, x + barW + 1, y + barH + 1, COL_EDGE);
+		g.fill(x, y, x + barW, y + barH, 0xFF141220);
+		float lvl = Mth.clamp(Room6Mic.level(), 0f, 1f);
+		int fill = Math.round(barW * lvl);
+		int col = lvl > 0.75f ? COL_RED : (lvl > 0.16f ? 0xFF4ADE80 : COL_PLAYER);
+		if (fill > 0) g.fill(x, y, x + fill, y + barH, col);
+
+		String info;
+		int infoCol;
+		if (!Room6Mic.lastError().isEmpty()) {
+			info = "Микрофон не открыт ([K] выбор / SPACE на 4-ю долю)";
+			infoCol = COL_RED;
+		} else if (!Room6Mic.lastHeardWord().isEmpty()) {
+			info = "Vosk слышит: «" + Room6Mic.lastHeardWord() + "» · [K] мик";
+			infoCol = COL_PLAYER;
+		} else if (yourTurn) {
+			info = "ГОВОРИ РИФМУ НА 4-Ю ДОЛЮ · [K] настройка мик";
+			infoCol = COL_GOLD;
+		} else {
+			String dev = Room6Mic.activeDevice().isEmpty() ? "микрофон готов" : Room6Mic.activeDevice();
+			if (dev.length() > 26) dev = dev.substring(0, 26) + "…";
+			info = "MIC: " + dev + " · [K]";
+			infoCol = 0xFF9EA4C2;
+		}
+		drawScaled(g, font, mono(info), x + barW + 6, y, 0.68f, infoCol);
+	}
+
+	/** 1-в-1 порт ShowHud.renderThermo (53×188 px native, +30°..−60°, thermo.png, cold.png, hot.png, icicles.png)! */
+	private static int renderThermometer(GuiGraphics g, Font font, int w, int h, int topBar, int botBar, long nowNano) {
+		int topY = topBar + 6;
+		float availH = Math.max(80, h - botBar - 4 - topY);
+		float sc = Mth.clamp(Math.min(availH / 188.0f, 0.80f * h / 188.0f), 0.72f, 1.35f);
+		int cardW = Math.round(53 * sc);
+		int leftX = w - 6 - cardW;
+
+		g.pose().pushMatrix();
+		g.pose().translate(w - 6, topY);
+		g.pose().scale(sc, sc);
+
+		int xRight = 0;
+		int xLeft = -53;
+		int tubeX = -28; // 24 px wide
+		int tubeY = 22;  // 128 px tall
+		int fillX0 = tubeX + 9, fillX1 = tubeX + 15;
+		int fillTop = tubeY + 6, fillBot = tubeY + 111;
+		int bulbCx = tubeX + 12, bulbCy = tubeY + 118;
+
+		double acc = Mth.clamp(shownAcc, 0.0, 1.0);
+		int deg = degrees(acc);
+
+		// Карточка термометра
+		g.fill(xLeft - 1, -1, xRight + 1, tubeY + 128 + 38, COL_EDGE);
+		g.fill(xLeft, 0, xRight, tubeY + 128 + 37, COL_PANEL);
+
+		// Верх: иконка COLD + надпись COLD
+		g.blit(RenderPipelines.GUI_TEXTURED, TEX_COLD, xLeft + 3, 3, 0f, 0f, 14, 14, 32, 32, 32, 32);
+		g.drawString(font, "COLD", xLeft + 19, 6, COL_ICE, false);
+
+		// Попающая снежинка над карточкой при супер-холоде <= -51°
+		if (deg <= -51) {
+			if (coldSinceNano == 0L) coldSinceNano = nowNano;
+			float age = (nowNano - coldSinceNano) / 1_000_000_000.0f;
+			int sz = Math.round(18f * (1f + 0.55f * Math.max(0f, 1f - age / 0.35f)));
+			g.blit(RenderPipelines.GUI_TEXTURED, TEX_COLD, (xLeft + xRight) / 2 - sz / 2, -sz - 2, 0f, 0f, sz, sz, 32, 32, 32, 32);
+		} else {
+			coldSinceNano = 0L;
+		}
+
+		// Жидкость внутри колбы (плавный градиент #FF3F2F HOT → #4FB8FF COLD)
+		int liqCol = lerpColor(0xFF3F2F, 0x4FB8FF, (float) acc);
+		int levelY = fillBot - (int) Math.round(acc * (fillBot - fillTop));
+		g.fill(fillX0, tubeY + 4, fillX1, fillBot + 3, 0xFF222434);
+		g.fill(fillX0, Math.max(levelY, tubeY + 4), fillX1, fillBot + 3, 0xFF000000 | liqCol);
+		drawDisc(g, bulbCx, bulbCy, 7, 0xFF000000 | liqCol);
+
+		// Оригинальный пиксельный корпус термометра (thermo.png 24×128)
+		g.blit(RenderPipelines.GUI_TEXTURED, TEX_THERMO, tubeX, tubeY, 0f, 0f, 24, 128, 24, 128, 24, 128);
+
+		// Деления температуры слева от трубки (+30, 0, -30, -60)
+		for (int d = 30; d >= -60; d -= 30) {
+			int ty = fillBot - (int) Math.round(((30 - d) / 90.0) * (fillBot - fillTop));
+			String s = d > 0 ? "+" + d : String.valueOf(d);
+			drawScaled(g, font, mono(s), xLeft + 3, ty - 3, 0.72f, d <= -30 ? COL_ICE : (d >= 30 ? 0xFFFF8866 : 0xFFA4A8C4));
+		}
+
+		// Сосульки сверху карточки при минусовой температуре
+		if (deg <= -20) {
+			g.blit(RenderPipelines.GUI_TEXTURED, TEX_ICICLES, xLeft, 0, 0f, 0f, 53, 12, 64, 16, 64, 16);
+		}
+
+		// Низ: иконка HOT + градусы (+30° .. −60°)
+		int botY = tubeY + 132;
+		g.blit(RenderPipelines.GUI_TEXTURED, TEX_HOT, xLeft + 3, botY, 0f, 0f, 14, 14, 32, 32, 32, 32);
+		g.drawString(font, "HOT", xLeft + 20, botY + 3, 0xFFFF7A5A, false);
+		String dTxt = (deg > 0 ? "+" : (deg < 0 ? "−" : "")) + Math.abs(deg) + "°";
+		int dCol = deg <= -15 ? COL_ICE : (deg >= 15 ? 0xFFFF7A5A : 0xFFFFFFFF);
+		drawCenteredScaled(g, font, sans(dTxt), (xLeft + xRight) / 2f, botY + 18, 1.05f, dCol);
+
+		g.pose().popMatrix();
+		return leftX;
 	}
 
 	private static void renderFlies(GuiGraphics g, Font font, int x, int baseY, long nowNano) {
@@ -645,17 +1032,17 @@ public final class Room6BattleClient {
 			float age = (nowNano - f.bornNano) / 900_000_000.0f;
 			if (age >= 1.0f) { it.remove(); continue; }
 			int alpha = Math.max(12, Math.min(255, Math.round((1.0f - age) * 255f)));
-			int dy = Math.round(age * 28f);
+			int dy = Math.round(age * 32f);
 			int col = (alpha << 24) | (f.color & 0xFFFFFF);
 			Identifier icon = f.coldIcon ? TEX_COLD : TEX_HOT;
 			g.blit(RenderPipelines.GUI_TEXTURED, icon, x - 34, baseY - dy - 2, 0f, 0f, 11, 11, 32, 32, 32, 32);
-			drawScaled(g, font, sans(f.text), x - 20, baseY - dy, 0.85f, col);
+			drawScaled(g, font, sans(f.text), x - 20, baseY - dy, 0.88f, col);
 		}
 	}
 
 	private static void renderVerdictCard(GuiGraphics g, Font font, int w, int h, boolean matchDefeat) {
 		boolean teamWon = !matchDefeat && verdictWinner == 1;
-		int bw = Math.min(340, w - 70), bh = 112;
+		int bw = Math.min(340, w - 80), bh = 114;
 		int bx = (w - bw) / 2 - 14, by = (h - bh) / 2 - 6;
 		int border = teamWon ? COL_PLAYER : COL_RED;
 		g.fill(bx - 2, by - 2, bx + bw + 2, by + bh + 2, border);
@@ -664,14 +1051,14 @@ public final class Room6BattleClient {
 		String title = matchDefeat
 				? "ВАДИМ ЗАБРАЛ БАТТЛ (" + vadimPts + " : " + teamPts + ")"
 				: (teamWon ? "РАУНД ЗА ВАМИ! (+1)" : "ВАДИМ ЗАБРАЛ РАУНД");
-		drawCenteredScaled(g, font, sans(title), bx + bw / 2f, by + 11, 1.32f, teamWon ? COL_ICE : COL_RED);
+		drawCenteredScaled(g, font, sans(title), bx + bw / 2f, by + 11, 1.30f, teamWon ? COL_ICE : COL_RED);
 
 		if (teamWon) {
-			int deg = Math.round(40f - shownAcc * 313f);
-			drawCenteredScaled(g, font, mono("СЧЁТ " + teamPts + " : " + vadimPts + "  ·  " + deg + "°  ·  MVP: " + verdictMvp),
+			int deg = degrees(shownAcc);
+			String dTxt = (deg > 0 ? "+" : (deg < 0 ? "−" : "")) + Math.abs(deg) + "°";
+			drawCenteredScaled(g, font, mono("СЧЁТ " + teamPts + " : " + vadimPts + "  ·  " + dTxt + "  ·  MVP: " + verdictMvp),
 					bx + bw / 2f, by + 35, 0.85f, COL_GOLD);
 		} else {
-			// Точно как просил Дима — яркая плашка с прожаркой худшего игрока!
 			g.fill(bx + 12, by + 31, bx + bw - 12, by + 51, 0xFF3E1018);
 			g.fill(bx + 12, by + 31, bx + bw - 12, by + 32, COL_RED);
 			g.fill(bx + 12, by + 50, bx + bw - 12, by + 51, COL_RED);
@@ -689,6 +1076,42 @@ public final class Room6BattleClient {
 		}
 	}
 
+	private static void drawTab(GuiGraphics g, Font font, String txt, int x, int bottomY, int fg, int bg) {
+		Component c = sans(txt);
+		float sc = 0.78f;
+		int tw = Math.round(font.width(c) * sc);
+		int bw = tw + 10;
+		int bh = 12;
+		int y = bottomY - bh;
+		g.fill(x, y, x + bw, bottomY, bg);
+		drawScaled(g, font, c, x + 5, y + 2.5f, sc, fg);
+	}
+
+	private static void drawCellText(GuiGraphics g, Font font, String txt, int x, int y, int w, int col, float pop) {
+		Component c = sans(txt);
+		float baseSc = Math.min(0.95f, (w - 4f) / Math.max(1f, font.width(c)));
+		float sc = baseSc * pop;
+		g.pose().pushMatrix();
+		g.pose().translate(x + w / 2f, y + ROW_H / 2f);
+		g.pose().scale(sc, sc);
+		g.drawString(font, c, -font.width(c) / 2, -4, col, true);
+		g.pose().popMatrix();
+	}
+
+	private static void drawOutline(GuiGraphics g, int x0, int y0, int x1, int y1, int col) {
+		g.fill(x0, y0, x1, y0 + 1, col);
+		g.fill(x0, y1 - 1, x1, y1, col);
+		g.fill(x0, y0, x0 + 1, y1, col);
+		g.fill(x1 - 1, y0, x1, y1, col);
+	}
+
+	private static void drawDisc(GuiGraphics g, int cx, int cy, int r, int col) {
+		for (int dy = -r; dy <= r; dy++) {
+			int dx = (int) Math.floor(Math.sqrt(r * r - dy * dy));
+			g.fill(cx - dx, cy + dy, cx + dx + 1, cy + dy + 1, col);
+		}
+	}
+
 	private static void renderBadge(GuiGraphics g, Font font, String txt, int cx, int y, int border, int col, float sc) {
 		Component c = sans(txt);
 		int bw = Math.round(font.width(c) * sc) + 18;
@@ -697,6 +1120,44 @@ public final class Room6BattleClient {
 		g.fill(bx - 1, y - 1, bx + bw + 1, y + bh + 1, border);
 		g.fill(bx, y, bx + bw, y + bh, COL_PANEL);
 		drawCenteredScaled(g, font, c, cx, y + 4.5f, sc, col);
+	}
+
+	private static int currentCombo(int mcIdx) {
+		if (mcIdx < 0 || mcIdx >= grades.length) return 0;
+		int c = 0;
+		for (int j = 0; j < 4; j++) {
+			int gr = grades[mcIdx][j];
+			if (gr == Room6Battle.GRADE_NONE) break;
+			if (gr >= Room6Battle.GRADE_OK) c++;
+			else c = 0;
+		}
+		return c;
+	}
+
+	/** Формула температуры из FreestyleBattle Round.degrees(acc): +30° (HOT) .. −60° (COLD). */
+	private static int degrees(double acc) {
+		return (int) Math.round(30.0 - 90.0 * Mth.clamp(acc, 0.0, 1.0));
+	}
+
+	private static double smooth(double t) {
+		return t * t * (3.0 - 2.0 * t);
+	}
+
+	private static int darker(int rgb) {
+		int r = Math.round(((rgb >> 16) & 0xFF) * 0.72f);
+		int g = Math.round(((rgb >> 8) & 0xFF) * 0.72f);
+		int b = Math.round((rgb & 0xFF) * 0.72f);
+		return (r << 16) | (g << 8) | b;
+	}
+
+	private static int lerpColor(int a, int b, float t) {
+		t = Mth.clamp(t, 0f, 1f);
+		int ar = (a >> 16) & 0xFF, ag = (a >> 8) & 0xFF, ab = a & 0xFF;
+		int br = (b >> 16) & 0xFF, bg = (b >> 8) & 0xFF, bb = b & 0xFF;
+		int r = Math.round(ar + (br - ar) * t);
+		int g = Math.round(ag + (bg - ag) * t);
+		int bl = Math.round(ab + (bb - ab) * t);
+		return (r << 16) | (g << 8) | bl;
 	}
 
 	private static String gradeLabel(int g) {
@@ -719,7 +1180,7 @@ public final class Room6BattleClient {
 
 	private static String extractLastWord(String line) {
 		if (line == null || line.isBlank()) return "";
-		String[] parts = line.replaceAll("[^а-яА-ЯёЁa-zA-Z0-9\\s-]", "").trim().split("\\s+");
+		String[] parts = line.replace("~", " ").replaceAll("[^а-яА-ЯёЁa-zA-Z0-9\\s-]", "").trim().split("\\s+");
 		return parts.length == 0 ? "" : parts[parts.length - 1].toUpperCase();
 	}
 
@@ -764,11 +1225,5 @@ public final class Room6BattleClient {
 		g.pose().scale(sc, sc);
 		g.drawString(font, c, 0, 0, col, shadow);
 		g.pose().popMatrix();
-	}
-
-	private static void drawFitLeft(GuiGraphics g, Font font, Component c, float x, float y, int maxW, float maxSc, int col) {
-		float rw = Math.max(1f, font.width(c));
-		float sc = Math.min(maxSc, maxW / rw);
-		drawScaled(g, font, c, x, y, sc, col);
 	}
 }

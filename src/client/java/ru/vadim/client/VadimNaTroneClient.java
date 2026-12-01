@@ -149,6 +149,7 @@ public class VadimNaTroneClient implements ClientModInitializer {
 		// комната 6 «Клуб ТРОН» + финал + рэп-баттл 3 MC vs Вадим (этап 9)
 		ru.vadim.client.room.Room6BattleClient.init();
 		ClientPlayNetworking.registerGlobalReceiver(HubPayloads.Room6State.TYPE, (p, ctx) -> ru.vadim.client.room.Room6Client.onState(p));
+		ClientPlayNetworking.registerGlobalReceiver(HubPayloads.Room6OpenMic.TYPE, (p, ctx) -> ru.vadim.client.room.Room6BattleClient.openMicScreen());
 		ClientPlayNetworking.registerGlobalReceiver(HubPayloads.Room6BattleState.TYPE, (p, ctx) -> ru.vadim.client.room.Room6BattleClient.onPacket(p));
 		ClientPlayNetworking.registerGlobalReceiver(HubPayloads.Room6JudgeRelay.TYPE, (p, ctx) -> ru.vadim.client.room.Room6Judge.onRelay(p));
 		ClientTickEvents.END_CLIENT_TICK.register(ru.vadim.client.room.Room6Client::tick);

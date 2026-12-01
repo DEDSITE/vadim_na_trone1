@@ -13,6 +13,7 @@ import ru.vadim.VadimNaTrone;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -27,12 +28,12 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
 /**
- * Локальный движок распознавания русской речи Vosk (вытащен из референса FreestyleBattle).
- * Работает прямо на ПК каждого игрока через встроенный в Minecraft JNA — БЕЗ VPN и БЕЗ API-ключей!
- *
- * При входе в Комнату 6 асинхронно распаковывает (1 раз) нативную библиотеку
- * (macOS universal arm64+x86_64 libvosk.dylib / Windows x64 libvosk.dll + MinGW DLL)
- * и модель vosk-model-small-ru-0.22 в <gameDir>/vadim_vosk/, затем мгновенно ловит целевые рифмы!
+ * Локальный движок распознавания русской речи Vosk (1-в-1 порт Voice.java из FreestyleBattle).
+ * - Работает прямо на ПК каждого игрока через встроенный JNA — БЕЗ VPN и API-ключей.
+ * - Поддерживает точные аудио-таймстампы каждого слова Word(text, start, end, conf, partial)
+ *   для идеальной привязки к доле бита, а также свободный режим (openFreeDictation) для живого теста
+ *   микрофона в Room6MicScreen!
+ * - На Windows корректно кодирует путь через sun.jnu.encoding (кириллические имена папок пользователя не ломаются!).
  */
 public final class Room6Vosk {
 	public static final float SAMPLE_RATE = 16000.0f;
@@ -43,7 +44,8 @@ public final class Room6Vosk {
 	private static volatile boolean nativesLoaded = false;
 	private static volatile String lastError = "";
 
-	/** JNA direct-mapped native interface to libvosk. */
+	public record Word(String text, double start, double end, float conf, boolean partial) {}
+
 	public static final class Lib {
 		private static boolean registered = false;
 		private Lib() {}
@@ -57,6 +59,7 @@ public final class Room6Vosk {
 		public static native void vosk_set_log_level(int level);
 		public static native Pointer vosk_model_new(byte[] path);
 		public static native void vosk_model_free(Pointer model);
+		public static native Pointer vosk_recognizer_new(Pointer model, float sampleRate);
 		public static native Pointer vosk_recognizer_new_grm(Pointer model, float sampleRate, byte[] grammarJson);
 		public static native void vosk_recognizer_set_words(Pointer rec, int words);
 		public static native void vosk_recognizer_set_partial_words(Pointer rec, int partialWords);
@@ -73,12 +76,27 @@ public final class Room6Vosk {
 			return z;
 		}
 
+		/** Как Voice.encodePath в FreestyleBattle: на Windows используем системную кодировку путей. */
+		static byte[] encodePath(String path) {
+			Charset cs = StandardCharsets.UTF_8;
+			if (Platform.isWindows()) {
+				try {
+					String jnu = System.getProperty("sun.jnu.encoding");
+					if (jnu != null && !jnu.isEmpty()) cs = Charset.forName(jnu);
+				} catch (Exception ignored) {}
+			}
+			byte[] b = path.getBytes(cs);
+			byte[] z = new byte[b.length + 1];
+			System.arraycopy(b, 0, z, 0, b.length);
+			return z;
+		}
+
 		static String utf8(Pointer p) {
 			return p == null ? "" : p.getString(0L, StandardCharsets.UTF_8.name());
 		}
 	}
 
-	/** Активная сессия распознавания для 4 целевых рифм хода MC (ограниченная грамматика = ~95% точность!). */
+	/** Активная сессия распознавания (грамматическая для баттла или свободная для теста микрофона). */
 	public static final class Session implements AutoCloseable {
 		private Pointer rec;
 
@@ -86,25 +104,41 @@ public final class Room6Vosk {
 			this.rec = rec;
 		}
 
-		/** Подаёт 16 kHz 16-bit LE mono PCM и возвращает все распознанные целевые слова (и частичные, и финальные). */
-		public synchronized List<String> feed(byte[] pcm, int len) {
+		public synchronized List<Word> feed(byte[] pcm, int len) {
 			if (rec == null || len <= 0) return List.of();
 			try {
 				int done = Lib.vosk_recognizer_accept_waveform(rec, pcm, len);
 				if (done != 0) {
-					return parseWords(Lib.utf8(Lib.vosk_recognizer_result(rec)), "result", "text");
+					return parseWords(Lib.utf8(Lib.vosk_recognizer_result(rec)), "result", false);
 				} else {
-					return parseWords(Lib.utf8(Lib.vosk_recognizer_partial_result(rec)), "partial_result", "partial");
+					return parseWords(Lib.utf8(Lib.vosk_recognizer_partial_result(rec)), "partial_result", true);
 				}
 			} catch (Throwable t) {
 				return List.of();
 			}
 		}
 
-		public synchronized List<String> flush() {
+		/** Упрощённый текстовый вывод для свободного теста в MicScreen. */
+		public synchronized String feedText(byte[] pcm, int len) {
+			if (rec == null || len <= 0) return "";
+			try {
+				int done = Lib.vosk_recognizer_accept_waveform(rec, pcm, len);
+				String json = done != 0
+						? Lib.utf8(Lib.vosk_recognizer_result(rec))
+						: Lib.utf8(Lib.vosk_recognizer_partial_result(rec));
+				if (json == null || json.isBlank()) return "";
+				JsonObject obj = JsonParser.parseString(json).getAsJsonObject();
+				String key = done != 0 ? "text" : "partial";
+				return obj.has(key) ? obj.get(key).getAsString().trim() : "";
+			} catch (Throwable t) {
+				return "";
+			}
+		}
+
+		public synchronized List<Word> flush() {
 			if (rec == null) return List.of();
 			try {
-				return parseWords(Lib.utf8(Lib.vosk_recognizer_final_result(rec)), "result", "text");
+				return parseWords(Lib.utf8(Lib.vosk_recognizer_final_result(rec)), "result", false);
 			} catch (Throwable t) {
 				return List.of();
 			}
@@ -125,7 +159,6 @@ public final class Room6Vosk {
 	public static boolean isLoading() { return loading; }
 	public static String error() { return lastError; }
 
-	/** Асинхронная предзагрузка русской модели Vosk при входе в Комнату 6. */
 	public static synchronized void preloadAsync() {
 		if (modelPtr != null || loading) return;
 		loading = true;
@@ -136,13 +169,13 @@ public final class Room6Vosk {
 				long t0 = System.currentTimeMillis();
 				loadNatives(root);
 				Path modelDir = extractModel(root);
-				Pointer ptr = Lib.vosk_model_new(Lib.cstr(modelDir.toAbsolutePath().toString()));
+				Pointer ptr = Lib.vosk_model_new(Lib.encodePath(modelDir.toAbsolutePath().toString()));
 				if (ptr == null) throw new IOException("vosk_model_new вернул null");
 				modelPtr = ptr;
 				VadimNaTrone.LOG.info("[room6-vosk] Русская модель Vosk готова за {} мс!", System.currentTimeMillis() - t0);
 			} catch (Throwable ex) {
 				lastError = ex.getMessage() != null ? ex.getMessage() : ex.getClass().getSimpleName();
-				VadimNaTrone.LOG.warn("[room6-vosk] Не удалось загрузить Vosk ({}): сработает резервный режим ритма/SPACE", lastError);
+				VadimNaTrone.LOG.warn("[room6-vosk] Не удалось загрузить Vosk ({}): резерв SPACE", lastError);
 			} finally {
 				loading = false;
 			}
@@ -151,7 +184,7 @@ public final class Room6Vosk {
 		t.start();
 	}
 
-	/** Открывает лёгкую сессию Vosk, настроенную строго на 4 целевых слова-рифмы (+ варианты с е/ё). */
+	/** Открывает грамматическую сессию строго на целевые рифмы раунда (+ варианты с е/ё + [unk]). */
 	public static Session openGrammar(Collection<String> targetWords) {
 		Pointer m = modelPtr;
 		if (m == null || targetWords == null || targetWords.isEmpty()) return null;
@@ -161,8 +194,7 @@ public final class Room6Vosk {
 				if (w == null || w.isBlank()) continue;
 				String lo = w.trim().toLowerCase(Locale.ROOT);
 				vocab.add(lo);
-				String noYo = lo.replace('ё', 'е');
-				vocab.add(noYo);
+				vocab.add(lo.replace('ё', 'е'));
 			}
 			JsonArray arr = new JsonArray();
 			for (String w : vocab) arr.add(w);
@@ -173,12 +205,24 @@ public final class Room6Vosk {
 			Lib.vosk_recognizer_set_partial_words(rec, 1);
 			return new Session(rec);
 		} catch (Throwable t) {
-			VadimNaTrone.LOG.warn("[room6-vosk] Ошибка создания recognizer: {}", t.toString());
+			VadimNaTrone.LOG.warn("[room6-vosk] Ошибка создания grammar recognizer: {}", t.toString());
 			return null;
 		}
 	}
 
-	/** Проверяет совпадение услышанного слова с целевой рифмой (учитывает ё/е и окончания). */
+	/** Открывает свободную русскую диктовку (для живого теста микрофона в Room6MicScreen!). */
+	public static Session openFreeDictation() {
+		Pointer m = modelPtr;
+		if (m == null) return null;
+		try {
+			Pointer rec = Lib.vosk_recognizer_new(m, SAMPLE_RATE);
+			if (rec == null) return null;
+			return new Session(rec);
+		} catch (Throwable t) {
+			return null;
+		}
+	}
+
 	public static boolean matchesRhyme(String heard, String target) {
 		if (heard == null || target == null) return false;
 		String h = normalize(heard);
@@ -227,7 +271,6 @@ public final class Room6Vosk {
 			}
 		}
 
-		// На Windows сначала загружаем зависимые MinGW DLL, потом сам libvosk.dll!
 		for (int i = 0; i < files.length - 1; i++) {
 			System.load(natDir.resolve(files[i]).toAbsolutePath().toString());
 		}
@@ -252,7 +295,6 @@ public final class Room6Vosk {
 				while ((ze = zis.getNextEntry()) != null) {
 					String name = ze.getName();
 					if (name.contains("..")) continue;
-					// В архиве корневая папка уже vosk-model-small-ru-0.22/
 					Path out = modelDir.getParent().resolve(name).normalize();
 					if (!out.startsWith(modelDir.getParent())) continue;
 					if (ze.isDirectory()) {
@@ -269,26 +311,22 @@ public final class Room6Vosk {
 		return modelDir;
 	}
 
-	private static List<String> parseWords(String json, String arrayKey, String textKey) {
-		List<String> out = new ArrayList<>();
+	private static List<Word> parseWords(String json, String arrayKey, boolean partial) {
+		List<Word> out = new ArrayList<>();
 		if (json == null || json.isBlank()) return out;
 		try {
 			JsonObject obj = JsonParser.parseString(json).getAsJsonObject();
-			if (obj.has(arrayKey) && obj.get(arrayKey).isJsonArray()) {
-				for (JsonElement el : obj.getAsJsonArray(arrayKey)) {
-					if (!el.isJsonObject()) continue;
-					JsonElement w = el.getAsJsonObject().get("word");
-					if (w != null) {
-						String s = w.getAsString();
-						if (!s.isBlank() && !"[unk]".equals(s)) out.add(s);
-					}
-				}
-			}
-			if (out.isEmpty() && obj.has(textKey) && obj.get(textKey).isJsonPrimitive()) {
-				String txt = obj.get(textKey).getAsString();
-				for (String w : txt.split("\\s+")) {
-					if (!w.isBlank() && !"[unk]".equals(w)) out.add(w);
-				}
+			if (!obj.has(arrayKey) || !obj.get(arrayKey).isJsonArray()) return out;
+			for (JsonElement el : obj.getAsJsonArray(arrayKey)) {
+				if (!el.isJsonObject()) continue;
+				JsonObject wo = el.getAsJsonObject();
+				if (!wo.has("word")) continue;
+				String w = wo.get("word").getAsString();
+				if (w == null || w.isBlank() || "[unk]".equals(w)) continue;
+				double start = wo.has("start") ? wo.get("start").getAsDouble() : 0.0;
+				double end = wo.has("end") ? wo.get("end").getAsDouble() : start;
+				float conf = wo.has("conf") ? wo.get("conf").getAsFloat() : 1.0f;
+				out.add(new Word(w, start, end, conf, partial));
 			}
 		} catch (Throwable ignored) {}
 		return out;

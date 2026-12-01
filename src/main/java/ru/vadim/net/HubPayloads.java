@@ -347,9 +347,16 @@ public final class HubPayloads {
 		@Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
 	}
 
-	/** Комната 6 (9в): синхронизация рэп-баттла 2–3 MC vs Вадим (3 раунда, по 4 рифмы, ShowHud + Vosk). */
+	/** Комната 6, сервер → клиент: открыть экран настройки и проверки микрофона (по /vadim mic). */
+	public record Room6OpenMic() implements CustomPacketPayload {
+		public static final Type<Room6OpenMic> TYPE = new Type<>(VadimNaTrone.id("room6_open_mic"));
+		public static final StreamCodec<RegistryFriendlyByteBuf, Room6OpenMic> CODEC = StreamCodec.unit(new Room6OpenMic());
+		@Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+	}
+
+	/** Комната 6 (9в): синхронизация рэп-баттла 2–3 MC vs Вадим (3 раунда, смена битов, ShowHud + Vosk). */
 	public record Room6BattleState(int subPhase, int roundNum, int maxRounds, int teamPts, int vadimPts,
-			int subTick, int subDuration, int turnIndex, String activeMcName, boolean yourTurn,
+			String beatId, double roundBeat, int subTick, int subDuration, int turnIndex, String activeMcName, boolean yourTurn,
 			String rosterText, String vadimVerseText, String allRhymesText, String gradesText, float teamAcc,
 			int verdictWinner, String verdictMvp, String verdictWorst, String verdictComment,
 			boolean judgeOnline) implements CustomPacketPayload {
@@ -361,13 +368,15 @@ public final class HubPayloads {
 					buf.writeVarInt(v.maxRounds);
 					buf.writeVarInt(v.teamPts);
 					buf.writeVarInt(v.vadimPts);
+					buf.writeUtf(v.beatId, 16);
+					buf.writeDouble(v.roundBeat);
 					buf.writeVarInt(v.subTick);
 					buf.writeVarInt(v.subDuration);
 					buf.writeVarInt(v.turnIndex);
 					buf.writeUtf(v.activeMcName, 48);
 					buf.writeBoolean(v.yourTurn);
 					buf.writeUtf(v.rosterText, 192);
-					buf.writeUtf(v.vadimVerseText, 512);
+					buf.writeUtf(v.vadimVerseText, 640);
 					buf.writeUtf(v.allRhymesText, 384);
 					buf.writeUtf(v.gradesText, 128);
 					buf.writeFloat(v.teamAcc);
@@ -379,8 +388,9 @@ public final class HubPayloads {
 				},
 				buf -> new Room6BattleState(
 						buf.readVarInt(), buf.readVarInt(), buf.readVarInt(), buf.readVarInt(), buf.readVarInt(),
-						buf.readVarInt(), buf.readVarInt(), buf.readVarInt(), buf.readUtf(48), buf.readBoolean(),
-						buf.readUtf(192), buf.readUtf(512), buf.readUtf(384), buf.readUtf(128), buf.readFloat(),
+						buf.readUtf(16), buf.readDouble(), buf.readVarInt(), buf.readVarInt(), buf.readVarInt(),
+						buf.readUtf(48), buf.readBoolean(),
+						buf.readUtf(192), buf.readUtf(640), buf.readUtf(384), buf.readUtf(128), buf.readFloat(),
 						buf.readVarInt(), buf.readUtf(48), buf.readUtf(48), buf.readUtf(320), buf.readBoolean())
 		);
 		@Override public Type<? extends CustomPacketPayload> type() { return TYPE; }

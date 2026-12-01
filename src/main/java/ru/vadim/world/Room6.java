@@ -22,9 +22,11 @@ import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.saveddata.SavedData;
 import net.minecraft.world.level.saveddata.SavedDataType;
+import ru.vadim.VadimNaTrone;
 import ru.vadim.entity.CrowdMemberEntity;
 import ru.vadim.entity.VadimBossEntity;
 import ru.vadim.item.ModItems;
@@ -73,6 +75,7 @@ public final class Room6 {
 
 	private static final List<Entity> live = new ArrayList<>();
 	private static Room6Arena.Spawned spawned;
+	private static ServerLevel forcedLevel = null;
 
 	private static int phase = PHASE_IDLE;
 	private static int phaseTick = 0;
@@ -133,7 +136,41 @@ public final class Room6 {
 
 	// ======================================================================= настройка и вход
 
+	/** Держим все чанки Комнаты 6 (cx 37..40, cz -2..1) принудительно загруженными, чтобы дисплеи/микрофоны НИКОГДА не выгружались! */
+	private static void ensureChunksForced(ServerLevel l) {
+		if (forcedLevel == l) return;
+		for (int cx = 37; cx <= 40; cx++) {
+			for (int cz = -2; cz <= 1; cz++) {
+				l.setChunkForced(cx, cz, true);
+			}
+		}
+		forcedLevel = l;
+	}
+
+	/** Проверяет, что все 16 форсированных чанков Комнаты 6 уже завершили загрузку сущностей с диска (иначе ждём следующий тик!). */
+	private static boolean chunksEntitiesLoaded(ServerLevel l) {
+		for (int cx = 37; cx <= 40; cx++) {
+			for (int cz = -2; cz <= 1; cz++) {
+				if (!l.areEntitiesLoaded(ChunkPos.asLong(cx, cz))) return false;
+			}
+		}
+		return true;
+	}
+
+	/** Проверяет, что живы и Вадим, и все 3 микрофонные стойки + кнопки ПКМ + голограммы (а не только shouldBeSaved=false мобы!). */
+	private static boolean isSpawnedHealthy() {
+		if (spawned == null || spawned.vadim == null || spawned.vadim.isRemoved()) return false;
+		if (spawned.stageStatus == null || spawned.stageStatus.isRemoved()) return false;
+		for (int i = 0; i < 3; i++) {
+			if (spawned.micStands[i] == null || spawned.micStands[i].isRemoved()) return false;
+			if (spawned.micButtons[i] == null || spawned.micButtons[i].isRemoved()) return false;
+			if (spawned.micLabels[i] == null || spawned.micLabels[i].isRemoved()) return false;
+		}
+		return true;
+	}
+
 	public static void setup(ServerLevel l) {
+		ensureChunksForced(l);
 		clearEntities(l);
 		readyMics.clear();
 		readyLaunchTicks = 0;
@@ -141,6 +178,8 @@ public final class Room6 {
 		spawned = Room6Arena.spawnAllEntities(l, live, TAG, DOOR_BTN, MIC_BTN_PREFIX);
 		applyStageVisuals(l);
 		updateMicLabels(l);
+		VadimNaTrone.LOG.info("[room6] Сущности заспавнены: всего={}, микрофоны=3, кнопки=3, таблички=3, Вадим={}, толпа={}",
+				live.size(), spawned.vadim != null ? 1 : 0, spawned.crowd.size());
 	}
 
 	private static void clearEntities(ServerLevel l) {
@@ -154,10 +193,11 @@ public final class Room6 {
 
 	public static void enter(ServerLevel l, ServerPlayer p) {
 		Rooms.ensure(l);
-		if (spawned == null || spawned.vadim == null || spawned.vadim.isRemoved()) setup(l);
+		ensureChunksForced(l);
 		Room4Final.deduplicateKnife(p);
 		Room5Mine.stripMinePick(p);
 		if (!p.isCreative()) p.setGameMode(GameType.ADVENTURE);
+		// Сначала телепортируем игрока (чтобы чанки сразу загрузились), потом спавним сущности!
 		p.teleportTo(l, Room6Arena.SPAWN.x, Room6Arena.SPAWN.y, Room6Arena.SPAWN.z, Set.of(), 180f, 0f, true);
 		p.fallDistance = 0;
 		p.setHealth(p.getMaxHealth());
@@ -169,10 +209,13 @@ public final class Room6 {
 			st.entered = true;
 			st.setDirty();
 		}
+		if (!isSpawnedHealthy() && chunksEntitiesLoaded(l)) {
+			setup(l);
+		}
 		if (ServerPlayNetworking.canSend(p, HubPayloads.ZavodHint.TYPE)) {
 			ServerPlayNetworking.send(p, new HubPayloads.ZavodHint(0, 0f));
 		}
-		pendingBanner.put(p.getUUID(), "КЛУБ «ТРОН» · ФИНАЛЬНЫЙ БОСС-ФАЙТ С ВАДИМОМ!");
+		pendingBanner.put(p.getUUID(), "КЛУБ «ТРОН» · ВСТАВАЙТЕ К МИКРОФОНАМ ([K] — ТЕСТ МИКРОФОНА)");
 		syncPlayer(l, p);
 	}
 
@@ -395,10 +438,10 @@ public final class Room6 {
 							.append(Component.literal("Запускаем баттл против Вадима...").withStyle(ChatFormatting.YELLOW)));
 				} else {
 					spawned.stageStatus.setText(Component.literal("КЛУБ «ТРОН» · РЭП-БАТТЛ (" + readyMics.size() + "/" + needed + ")\n").withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD)
-							.append(Component.literal("Подойдите к микрофонам и нажмите ПКМ!").withStyle(ChatFormatting.AQUA)));
+							.append(Component.literal("ПКМ по микрофону — играть · [K] — настройка микрофона").withStyle(ChatFormatting.AQUA)));
 				}
 			} else if (phase == PHASE_BATTLE) {
-				spawned.stageStatus.setText(Component.literal("БАТТЛ ИДЁТ · 3 РАУНДА · 99.89 BPM\n").withStyle(ChatFormatting.AQUA, ChatFormatting.BOLD)
+				spawned.stageStatus.setText(Component.literal("БАТТЛ ИДЁТ · 3 РАУНДА · " + Room6Battle.currentBeatLabel() + "\n").withStyle(ChatFormatting.AQUA, ChatFormatting.BOLD)
 						.append(Component.literal("Говори рифму на 4-ю долю в микрофон!").withStyle(ChatFormatting.YELLOW)));
 			} else {
 				spawned.stageStatus.setText(Component.literal("ВАДИМ ПОВЕРЖЕН\n").withStyle(ChatFormatting.DARK_RED, ChatFormatting.BOLD)
@@ -441,7 +484,7 @@ public final class Room6 {
 						.append(Component.literal("Запускаем баттл против Вадима...").withStyle(ChatFormatting.YELLOW)));
 			} else {
 				spawned.stageStatus.setText(Component.literal("КЛУБ «ТРОН» · РЭП-БАТТЛ (" + readyMics.size() + "/" + needed + ")\n").withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD)
-						.append(Component.literal("Подойдите к микрофонам и нажмите ПКМ!").withStyle(ChatFormatting.AQUA)));
+						.append(Component.literal("ПКМ по микрофону — играть · [K] — настройка микрофона").withStyle(ChatFormatting.AQUA)));
 			}
 		}
 	}
@@ -615,8 +658,8 @@ public final class Room6 {
 		List<ServerPlayer> here = playersInRoom6(l);
 		if (here.isEmpty()) return;
 		long now = server.getTickCount();
-
-		if (spawned == null || spawned.vadim == null || spawned.vadim.isRemoved()) setup(l);
+		ensureChunksForced(l);
+		if (!isSpawnedHealthy() && chunksEntitiesLoaded(l)) setup(l);
 
 		// Уменьшаем индивидуальные таймеры экрана «ВАС ПРЕДАЛИ»
 		if (!betrayedTimers.isEmpty()) {

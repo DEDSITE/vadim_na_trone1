@@ -3,6 +3,7 @@ package ru.vadim.client.room;
 import net.minecraft.client.Minecraft;
 import net.minecraft.sounds.SoundSource;
 import ru.vadim.VadimNaTrone;
+import ru.vadim.world.Room6Beats;
 
 import javax.sound.sampled.AudioFormat;
 import javax.sound.sampled.AudioSystem;
@@ -10,17 +11,16 @@ import javax.sound.sampled.DataLine;
 import javax.sound.sampled.SourceDataLine;
 import java.io.DataInputStream;
 import java.io.InputStream;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Плеер единого постоянного баттл-бита Комнаты 6 (из референса: бит 18 «Scratch & Spank», 99.89 BPM).
- * Воспроизводит audio/room6_beat.adpcm в бесшовном цикле через SourceDataLine и отдаёт точную
- * позицию в долях бита для ритм-полосы HUD и детектора попадания в бит.
+ * Точный плеер баттл-битов Комнаты 6 (9 битов из FreestyleBattle с переключением каждый раунд!).
+ * Воспроизводит audio/beats/beat_<id>.adpcm с бесшовным циклом по firstBeat (без дрейфа фазы)
+ * и отдаёт точные аудио-часы time() / timeAt(nano) / beatPos() для ShowHud, BattleFx и Vosk!
  */
 public final class Room6BeatPlayer {
-	public static final double BPM = 99.89;
-	public static final double FIRST_BEAT_SEC = 0.0207;
-	public static final double SEC_PER_BEAT = 60.0 / BPM;
-	private static final float GAIN = 0.42f;
+	private static final float GAIN = 0.48f;
 
 	private static final int[] INDEX_TABLE = {-1,-1,-1,-1,2,4,6,8,-1,-1,-1,-1,2,4,6,8};
 	private static final int[] STEP_TABLE = {
@@ -31,17 +31,30 @@ public final class Room6BeatPlayer {
 			15289,16818,18500,20350,22385,24623,27086,29794,32767
 	};
 
-	private static short[] pcm;
-	private static int sampleRate = 24000;
-	private static volatile boolean failed = false;
+	private record Track(short[] pcm, int sampleRate) {}
+	private static final Map<String, Track> CACHE = new ConcurrentHashMap<>();
+
+	private static volatile Room6Beats.Beat activeBeat = Room6Beats.DEFAULT;
 	private static volatile boolean running = false;
+	private static volatile int generation = 0;
+	private static volatile int playEpoch = 0;
 	private static volatile float targetVol = 0f;
-	private static volatile long playedSamples = 0;
-	private static volatile long startNano = 0;
+	private static volatile long anchorNano = 0L;
+	private static volatile double anchorAudioSec = 0.0;
+	private static volatile long startNano = 0L;
 	private static Thread thread;
 
 	private Room6BeatPlayer() {}
 
+	public static Room6Beats.Beat currentBeat() { return activeBeat; }
+
+	public static int playEpoch() { return playEpoch; }
+
+	public static double bpm() { return activeBeat.bpm(); }
+
+	public static double secPerBeat() { return activeBeat.beatLength(); }
+
+	/** Включает/обновляет воспроизведение выбранного бита (с приглушением во время паузы). */
 	public static void setActive(Minecraft mc, boolean play, boolean ducked) {
 		if (!play || mc.isPaused() || mc.level == null) {
 			targetVol = 0f;
@@ -49,52 +62,84 @@ public final class Room6BeatPlayer {
 			return;
 		}
 		float userVol = mc.options.getSoundSourceVolume(SoundSource.MASTER) * mc.options.getSoundSourceVolume(SoundSource.RECORDS);
-		targetVol = GAIN * userVol * (ducked ? 0.35f : 1.0f);
+		targetVol = GAIN * userVol * (ducked ? 0.52f : 1.0f);
 		ensureStarted();
 	}
 
-	/** Сбросить фазу бита на 0 в начале раунда. */
-	public static synchronized void restart() {
+	/** Переключает на новый бит раунда, сбрасывает фазу и СРАЗУ запускает воспроизведение (без задержки в 1 тик!). */
+	public static synchronized void startBeat(Room6Beats.Beat beat) {
 		stop();
-		startNano = System.nanoTime();
-		playedSamples = 0;
+		activeBeat = beat != null ? beat : Room6Beats.DEFAULT;
+		startNano = 0L;
+		anchorNano = 0L;
+		anchorAudioSec = 0.0;
+		Minecraft mc = Minecraft.getInstance();
+		if (mc != null && mc.options != null) {
+			float userVol = mc.options.getSoundSourceVolume(SoundSource.MASTER) * mc.options.getSoundSourceVolume(SoundSource.RECORDS);
+			targetVol = GAIN * userVol;
+		} else {
+			targetVol = GAIN;
+		}
+		ensureStarted();
 	}
 
-	public static double elapsedSec() {
-		if (startNano == 0) return 0.0;
-		return (System.nanoTime() - startNano) / 1_000_000_000.0;
+	public static synchronized void restart() {
+		startBeat(activeBeat);
+	}
+
+	/** Точное время проигрывания бита в секундах (как BeatPlayer.timeAt(nano) в FreestyleBattle!). */
+	public static double timeAt(long nano) {
+		long an = anchorNano;
+		if (an == 0L) return 0.0;
+		double dt = Math.max(0.0, (nano - an) / 1_000_000_000.0);
+		return Math.max(0.0, anchorAudioSec + dt);
+	}
+
+	public static double time() {
+		return timeAt(System.nanoTime());
+	}
+
+	/** Непрерывный номер доли с начала раунда (0.0, 1.0, 2.0...). */
+	public static double beatPos() {
+		return activeBeat.beatAt(time());
 	}
 
 	/** Текущая позиция внутри 4-дольного такта (0.0 .. 4.0). */
 	public static double barBeat() {
-		double t = Math.max(0.0, elapsedSec() - FIRST_BEAT_SEC);
-		return (t / SEC_PER_BEAT) % 4.0;
+		double b = beatPos();
+		if (b < 0.0) return 0.0;
+		return b % 4.0;
 	}
 
 	private static synchronized void ensureStarted() {
-		if (failed || running) return;
+		if (running) return;
 		running = true;
-		if (startNano == 0) startNano = System.nanoTime();
-		thread = new Thread(Room6BeatPlayer::loop, "vadim-r6-beat");
+		final int gen = ++generation;
+		final Room6Beats.Beat beat = activeBeat;
+		thread = new Thread(() -> loop(gen, beat), "vadim-r6-beat-" + beat.id());
 		thread.setDaemon(true);
 		thread.start();
 	}
 
 	public static synchronized void stop() {
 		running = false;
+		generation++;
 		targetVol = 0f;
 		thread = null;
 	}
 
-	private static boolean load() {
-		if (pcm != null) return true;
-		if (failed) return false;
-		try (InputStream raw = Minecraft.getInstance().getResourceManager().open(VadimNaTrone.id("audio/room6_beat.adpcm"));
+	private static Track load(Room6Beats.Beat beat) {
+		Track cached = CACHE.get(beat.id());
+		if (cached != null) return cached;
+		String path = "audio/beats/beat_" + beat.id() + ".adpcm";
+		try (InputStream raw = Minecraft.getInstance().getResourceManager().open(VadimNaTrone.id(path));
 			 DataInputStream in = new DataInputStream(raw)) {
 			byte[] magic = new byte[4];
 			in.readFully(magic);
-			if (magic[0] != 'V' || magic[1] != 'I' || magic[2] != 'M' || magic[3] != 'A') throw new IllegalStateException("Bad VIMA");
-			sampleRate = in.readInt();
+			if (magic[0] != 'V' || magic[1] != 'I' || magic[2] != 'M' || magic[3] != 'A') {
+				throw new IllegalStateException("Bad VIMA header");
+			}
+			int sr = in.readInt();
 			int count = in.readInt();
 			byte[] enc = in.readAllBytes();
 			short[] out = new short[count];
@@ -115,48 +160,64 @@ public final class Room6BeatPlayer {
 					out[p++] = (short) pred;
 				}
 			}
-			pcm = out;
-			return true;
+			Track t = new Track(out, sr);
+			CACHE.put(beat.id(), t);
+			return t;
 		} catch (Throwable t) {
-			VadimNaTrone.LOG.warn("[room6] Не удалось загрузить баттл-бит: {}", t.toString());
-			failed = true;
-			return false;
+			VadimNaTrone.LOG.warn("[room6] Не удалось загрузить бит {} ({}): {}", beat.id(), path, t.toString());
+			return null;
 		}
 	}
 
-	private static void loop() {
-		if (!load()) { running = false; return; }
+	private static void loop(int gen, Room6Beats.Beat beat) {
+		Track tr = load(beat);
+		if (tr == null) { running = false; return; }
 		SourceDataLine line = null;
 		try {
-			AudioFormat fmt = new AudioFormat(sampleRate, 16, 1, true, false);
+			int sr = tr.sampleRate();
+			AudioFormat fmt = new AudioFormat(sr, 16, 1, true, false);
 			line = (SourceDataLine) AudioSystem.getLine(new DataLine.Info(SourceDataLine.class, fmt));
-			line.open(fmt, sampleRate / 8 * 2);
+			line.open(fmt, sr / 10 * 2); // ~100 мс буфер для минимальной задержки
 			line.start();
 			startNano = System.nanoTime();
+			anchorNano = startNano;
+			anchorAudioSec = 0.0;
+			playEpoch++;
 
-			short[] src = pcm;
+			short[] src = tr.pcm();
 			int len = src.length;
+			// При зацикливании возвращаемся точно на firstBeatSample, чтобы ритм никогда не плыл!
+			int loopStart = Math.min(Math.max(0, (int) Math.round(beat.firstBeat() * sr)), Math.max(0, len - 1));
 			int pos = 0;
-			int chunk = 512;
+			int chunk = 480; // 20 мс @ 24 kHz
 			byte[] buf = new byte[chunk * 2];
 			float vol = 0f;
-			while (running) {
+			while (running && generation == gen) {
 				float tv = targetVol;
 				for (int i = 0; i < chunk; i++) {
-					vol += (tv - vol) * 0.008f;
+					vol += (tv - vol) * 0.012f;
 					int s = Math.max(-32768, Math.min(32767, Math.round(src[pos] * vol)));
-					if (++pos >= len) pos = 0;
+					if (++pos >= len) pos = loopStart;
 					buf[i * 2] = (byte) (s & 0xFF);
 					buf[i * 2 + 1] = (byte) ((s >> 8) & 0xFF);
 				}
 				line.write(buf, 0, buf.length);
-				playedSamples += chunk;
+				// Точная привязка аудио-часов к реально прозвучавшим сэмплам SourceDataLine!
+				long playedFrames = line.getLongFramePosition();
+				anchorAudioSec = playedFrames / (double) sr;
+				anchorNano = System.nanoTime();
 			}
 		} catch (Throwable t) {
-			VadimNaTrone.LOG.warn("[room6] Ошибка битплеера: {}", t.toString());
+			if (anchorNano == 0L) {
+				startNano = System.nanoTime();
+				anchorNano = startNano;
+				anchorAudioSec = 0.0;
+				playEpoch++;
+			}
+			VadimNaTrone.LOG.warn("[room6] Ошибка битплеера ({}): {}", beat.id(), t.toString());
 		} finally {
 			if (line != null) try { line.stop(); line.close(); } catch (Throwable ignored) {}
-			running = false;
+			if (generation == gen) running = false;
 		}
 	}
 }

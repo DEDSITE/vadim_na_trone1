@@ -41,20 +41,19 @@ import java.util.UUID;
 /**
  * Серверный движок рэп-баттла 2–3 MC vs MC Вадим (3 раунда, по 4 рифмы каждому MC) в Комнате 6 «Клуб ТРОН».
  *
- * Построен по механике референса FreestyleBattle:
- * - Единый бит 18.ogg: 99.89 BPM (1 доля = 12 тиков, 1 строка / 4 доли = 48 тиков ≈ 2.40 с).
- * - Реальная база русских рифм из FreestyleBattle (data/vadim_na_trone/room6_rhymes_ru.txt):
- *   каждому участнику в каждом раунде выдаются 2 свежие рифмовые пары = 4 целевые рифмы.
- * - Все участники (2 в тесте вдвоём или 3 в полной пати) видны одновременно в общем ShowHud!
- * - Локальный Vosk на клиенте активного MC в реальном времени оценивает каждую из 4 строк
- *   (4 = COLD, 3 = ХОЛОДНО, 2 = ПРОХЛАДНО, 1 = МИМО) и шлёт Room6LineGrade — все игроки
- *   мгновенно видят оценки и движение общего термометра COLD/HOT!
- * - По итогам раунда: +1 балл команде или Вадиму; при проигрыше — «Игрок <Ник> оч хуёво сделал».
- * - 3 раунда (победа при 2 баллах / по итогу 3 раундов). Победа → Вадим падает → «ВЫЙДЕТ ТОЛЬКО ОДИН»!
+ * Построен 1-в-1 по музыкальной шкале референса FreestyleBattle:
+ * - Каждый раунд включается свежий бит из пула 9 битов (Room6Beats) с нарастанием BPM по тирам!
+ * - Единая непрерывная шкала долей раунда (4 доли на строку, БЕЗ сбивающих пауз между строками):
+ *     Beats  0 ..  8 (2 такта): COUNTIN — заставка VS (0..4) + отсчёт 3..2..1..ПОГНАЛИ! (4..8)
+ *     Beats  8 .. 24 (4 такта): MC ВАДИМ читает 4 строки (3 текстовые ячейки + 4-я доля рифма!)
+ *     Beats 24 .. 40 (4 такта): MC #1 читает 4 строки (целевые рифмы на долях 27, 31, 35, 39)
+ *     Beats 40 .. 56 (4 такта): MC #2 читает 4 строки (целевые рифмы на долях 43, 47, 51, 55)
+ *     Beats 56 .. 72 (4 такта): MC #3 (если 3 игрока)
+ * - Плюс RECOGNITION_GRACE (1.2 сек) после последней строки для точного финала Vosk!
  */
 public final class Room6Battle {
 	public static final int SUB_NONE = 0;
-	public static final int SUB_COUNTIN = 1; // Заставка VS + отсчёт 3..2..1
+	public static final int SUB_COUNTIN = 1;
 	public static final int SUB_VADIM = 2;
 	public static final int SUB_PLAYER_TURN = 3;
 	public static final int SUB_JUDGING = 4;
@@ -68,33 +67,36 @@ public final class Room6Battle {
 	public static final int GRADE_COLD = 4;   // COLD!
 
 	public static final int MAX_ROUNDS = 3;
-	public static final int WIN_POINTS = 2;   // 2 из 3 раундов (BO3 = ровно до 3 раундов!)
-	public static final int TICKS_PER_LINE = 48; // 4 доли @ 99.89 BPM
-	public static final int COUNTIN_TICKS = 60;  // 3.0 с заставка VS + отсчёт 3-2-1
-	public static final int VADIM_TICKS = TICKS_PER_LINE * 4;     // 192 т (4 строки Вадима)
-	public static final int TURN_LEAD_TICKS = 24;                 // 1.2 с на передачу микрофона
-	public static final int TURN_TICKS = TURN_LEAD_TICKS + TICKS_PER_LINE * 4; // 216 т (4 рифмы MC)
-	public static final int VERDICT_TICKS = 140;                  // 7.0 с показ вердикта
-	public static final int DEFEAT_TICKS = 150;                   // 7.5 с экран поражения
+	public static final int WIN_POINTS = 2;
+	public static final int BEATS_PER_LINE = 4;
+	public static final int COUNTIN_BEATS = 8;
+	public static final int VADIM_START_BEAT = COUNTIN_BEATS; // 8
+	public static final int VADIM_LINES = 4;
+	public static final int PLAYERS_START_BEAT = VADIM_START_BEAT + VADIM_LINES * BEATS_PER_LINE; // 24
+	public static final double RECOGNITION_GRACE_SEC = 1.25;
 
+	public static final int VERDICT_TICKS = 140; // 7.0 сек показ вердикта
+	public static final int DEFEAT_TICKS = 150;  // 7.5 сек экран поражения
+
+	/** Куплеты Вадима: ровно 4 доли через «~» — 3 текстовые клетки слева + 4-я доля на рифмовой плашке! */
 	private static final String[][] VADIM_VERSES = {
 			{
-					"Вы пришли в мой клуб — тут Вадим на троне,",
-					"А вы как два рачка на моём микрофоне!",
-					"На стульях тряслись, от ракет убегали —",
-					"Ну давай, покажи, чё вы там начитали!"
+					"Вы пришли~в мой клуб~тут Вадим на~ТРОНЕ",
+					"А вы как~два рачка~на моём~МИКРОФОНЕ",
+					"На стульях~тряслись и~от ракет~УБЕГАЛИ",
+					"Ну давай~покажи чё~вы там~НАЧИТАЛИ"
 			},
 			{
-					"Тимофей в баре ржёт, Говнозавр в шоке,",
-					"Вы копали говно, а теперь тут на блоке!",
-					"В казино всё слили, заложили штаны —",
-					"Против трона Вадима вы вообще не нужны!"
+					"Тимофей~в баре ржёт~Говнозавр~В ШОКЕ",
+					"Вы копали~говно а~теперь тут на~БЛОКЕ",
+					"В казино~всё слили~заложили~ШТАНЫ",
+					"Против трона~Вадима вы~вообще не~НУЖНЫ"
 			},
 			{
-					"Хватит, блять, орать! Это мой, сука, зал!",
-					"Вы кто вообще такие, кто вас сюда звал?!",
-					"Платиновый диск — все три копии маме,",
-					"А вас закопаю прямо в этой яме!"
+					"Хватит~блять орать~это мой сука~ЗАЛ",
+					"Вы кто~вообще такие~кто вас сюда~ЗВАЛ",
+					"Платиновый~диск все три~копии~МАМЕ",
+					"А вас я~закопаю~прямо в этой~ЯМЕ"
 			}
 	};
 
@@ -110,8 +112,6 @@ public final class Room6Battle {
 	};
 
 	private static List<List<String>> rhymeGroups = null;
-
-	/** Онлайн-клиенты с ключом ИИ-судьи (опционально, поверх Vosk!). */
 	private static final Map<UUID, String> judgeClients = new LinkedHashMap<>();
 
 	private static int subPhase = SUB_NONE;
@@ -122,11 +122,18 @@ public final class Room6Battle {
 	private static int subDuration = 0;
 	private static int turnIndex = 0;
 
+	private static Room6Beats.Beat currentBeat = Room6Beats.DEFAULT;
+	private static long roundStartNano = 0L;
+	private static int lastAnnouncedCount = -1;
+	private static int lastVadimLine = -1;
+	private static int lastTurnIndex = -1;
+	private static final Set<String> usedBeats = new HashSet<>();
+
 	private static final List<UUID> rosterIds = new ArrayList<>();
 	private static final List<String> rosterNames = new ArrayList<>();
-	private static final List<String[]> turnRhymes = new ArrayList<>(); // по 4 слова на каждого MC
-	private static int[][] grades = new int[0][0];                      // [mcIdx][0..3]
-	private static float teamAcc = 0.33f;                               // 0..1 для термометра ShowHud
+	private static final List<String[]> turnRhymes = new ArrayList<>();
+	private static int[][] grades = new int[0][0];
+	private static float teamAcc = 0.33f;
 	private static String[] currentVadimVerse = VADIM_VERSES[0];
 	private static final Set<String> usedWords = new HashSet<>();
 
@@ -165,12 +172,22 @@ public final class Room6Battle {
 	public static boolean isActive() { return subPhase != SUB_NONE; }
 	public static int subPhase() { return subPhase; }
 	public static int verdictWinner() { return verdictWinner; }
+	public static String currentBeatLabel() { return currentBeat.label(); }
+
 	public static UUID activeMcUuid() {
 		return (subPhase == SUB_PLAYER_TURN && turnIndex >= 0 && turnIndex < rosterIds.size()) ? rosterIds.get(turnIndex) : null;
 	}
+
 	public static boolean hasOnlineJudge(MinecraftServer server) {
 		judgeClients.keySet().removeIf(id -> server.getPlayerList().getPlayer(id) == null);
 		return !judgeClients.isEmpty();
+	}
+
+	/** Непрерывная доля текущего раунда по реальному BPM выбранного бита (без TPS-дрейфа!). */
+	private static double currentRoundBeat() {
+		if (roundStartNano == 0L) return 0.0;
+		double sec = Math.max(0.0, (System.nanoTime() - roundStartNano) / 1_000_000_000.0);
+		return Math.max(0.0, currentBeat.beatAt(sec));
 	}
 
 	private static synchronized List<List<String>> loadRhymes() {
@@ -241,10 +258,10 @@ public final class Room6Battle {
 			});
 		});
 
-		// Мгновенная оценка строки от локального Vosk / ритма (синхронизируется ВСЕМ в клубе!)
+		// Мгновенная оценка строки от локального Vosk / SPACE (синхронизируется ВСЕМ игрокам в клубе!)
 		ServerPlayNetworking.registerGlobalReceiver(HubPayloads.Room6LineGrade.TYPE, (payload, ctx) -> {
 			ctx.server().execute(() -> {
-				if (subPhase != SUB_PLAYER_TURN && subPhase != SUB_JUDGING) return;
+				if (subPhase != SUB_PLAYER_TURN && subPhase != SUB_JUDGING && subPhase != SUB_VADIM) return;
 				if (payload.roundNum() != roundNum) return;
 				int ti = payload.turnIndex(), li = payload.lineIdx();
 				if (ti < 0 || ti >= grades.length || li < 0 || li >= 4) return;
@@ -257,7 +274,7 @@ public final class Room6Battle {
 				if (l != null) {
 					if (g == GRADE_COLD) {
 						Room6.soundAllPublic(l, SoundEvents.NOTE_BLOCK_CHIME.value(), 1.45f);
-						Room6Lights.burstStageFx(l, 12, 0);
+						Room6Lights.burstStageFx(l, 14, 0);
 					} else if (g == GRADE_GOOD) {
 						Room6.soundAllPublic(l, SoundEvents.NOTE_BLOCK_CHIME.value(), 1.2f);
 					} else if (g == GRADE_OK) {
@@ -299,7 +316,6 @@ public final class Room6Battle {
 		startMatch(l, Room6.alivePlayers(l));
 	}
 
-	/** Старт нового 3-раундового баттла (работает и на 2 игроках в тесте, и на 3 в полной пати!). */
 	public static void startMatch(ServerLevel l, List<ServerPlayer> orderedPlayers) {
 		List<ServerPlayer> alive = (orderedPlayers != null && !orderedPlayers.isEmpty()) ? orderedPlayers : Room6.alivePlayers(l);
 		if (alive.isEmpty()) return;
@@ -308,6 +324,7 @@ public final class Room6Battle {
 		roundNum = 0;
 		failCounts.clear();
 		usedWords.clear();
+		usedBeats.clear();
 		rosterIds.clear();
 		rosterNames.clear();
 		for (int i = 0; i < alive.size() && i < 3; i++) {
@@ -325,6 +342,7 @@ public final class Room6Battle {
 	public static void stop(ServerLevel l) {
 		subPhase = SUB_NONE;
 		subTick = 0;
+		roundStartNano = 0L;
 		verdictWinner = 0;
 		clearBubble();
 		if (l != null) syncAll(l);
@@ -332,6 +350,12 @@ public final class Room6Battle {
 
 	private static void startNextRound(ServerLevel l) {
 		roundNum++;
+		currentBeat = Room6Beats.pickForRound(roundNum, usedBeats, RNG);
+		roundStartNano = System.nanoTime();
+		lastAnnouncedCount = -1;
+		lastVadimLine = -1;
+		lastTurnIndex = -1;
+
 		uploads.clear();
 		triedJudges.clear();
 		relaySent = false;
@@ -342,7 +366,6 @@ public final class Room6Battle {
 		verdictComment = "";
 		currentVadimVerse = VADIM_VERSES[(roundNum - 1) % VADIM_VERSES.length];
 
-		// Выдаём КАЖДОМУ MC (2 или 3 игрока) по 4 свежие рифмы (2 рифмовые пары из FreestyleBattle)!
 		turnRhymes.clear();
 		grades = new int[rosterNames.size()][4];
 		teamAcc = 0.33f;
@@ -352,11 +375,13 @@ public final class Room6Battle {
 
 		subPhase = SUB_COUNTIN;
 		subTick = 0;
-		subDuration = COUNTIN_TICKS;
+		subDuration = currentBeat.ticksForBeats(COUNTIN_BEATS);
 		turnIndex = 0;
 		clearBubble();
 		Room6.setBossAndCrowd(VadimBossEntity.POSE_IDLE, CrowdMemberEntity.MOOD_GROOVE);
 		Room6.soundAllPublic(l, SoundEvents.NOTE_BLOCK_HAT.value(), 1.1f);
+		VadimNaTrone.LOG.info("[room6] Старт раунда {}/{} — бит {} ({} BPM)",
+				roundNum, MAX_ROUNDS, currentBeat.title(), currentBeat.bpm());
 		syncAll(l);
 	}
 
@@ -366,38 +391,62 @@ public final class Room6Battle {
 		if (here.isEmpty()) { stop(l); return; }
 
 		subTick++;
+		double beat = currentRoundBeat();
+		double graceBeats = RECOGNITION_GRACE_SEC / currentBeat.beatLength();
 
 		switch (subPhase) {
 			case SUB_COUNTIN -> {
-				if (subTick == 24 || subTick == 36 || subTick == 48) {
-					Room6.soundAllPublic(l, SoundEvents.NOTE_BLOCK_HAT.value(), 1.25f);
+				int bFloor = (int) Math.floor(beat);
+				if (bFloor >= 4 && bFloor <= 7 && bFloor != lastAnnouncedCount) {
+					lastAnnouncedCount = bFloor;
+					Room6.soundAllPublic(l, SoundEvents.NOTE_BLOCK_HAT.value(), bFloor == 7 ? 1.45f : 1.2f);
 				}
-				if (subTick >= subDuration) {
+				if (beat >= VADIM_START_BEAT) {
 					subPhase = SUB_VADIM;
 					subTick = 0;
-					subDuration = VADIM_TICKS;
+					subDuration = currentBeat.ticksForBeats(VADIM_LINES * BEATS_PER_LINE);
 					int pose = teamPts >= 1 ? VadimBossEntity.POSE_RAGE : VadimBossEntity.POSE_RAP;
 					Room6.setBossAndCrowd(pose, CrowdMemberEntity.MOOD_HYPE);
 					Room6Lights.burstStageFx(l, 24, 24);
-					showVadimBubble(l, currentVadimVerse[0]);
+					lastVadimLine = 0;
+					showVadimBubble(l, prettyVadimLine(currentVadimVerse[0]));
 					Room6.soundAllPublic(l, SoundEvents.NOTE_BLOCK_BASEDRUM.value(), 0.9f);
 					syncAll(l);
 				}
 			}
 			case SUB_VADIM -> {
-				int lineIdx = Math.min(3, subTick / TICKS_PER_LINE);
-				if (subTick % TICKS_PER_LINE == 0 && subTick < subDuration) {
-					showVadimBubble(l, currentVadimVerse[lineIdx]);
+				int li = Math.max(0, Math.min(3, (int) Math.floor((beat - VADIM_START_BEAT) / BEATS_PER_LINE)));
+				if (li != lastVadimLine && beat < PLAYERS_START_BEAT) {
+					lastVadimLine = li;
+					showVadimBubble(l, prettyVadimLine(currentVadimVerse[li]));
 					Room6.soundAllPublic(l, SoundEvents.NOTE_BLOCK_SNARE.value(), 0.95f);
 					syncAll(l);
 				}
-				if (subTick >= subDuration) {
+				if (beat >= PLAYERS_START_BEAT) {
 					clearBubble();
+					subPhase = SUB_PLAYER_TURN;
+					subTick = 0;
 					turnIndex = 0;
-					beginPlayerTurn(l);
+					lastTurnIndex = 0;
+					subDuration = currentBeat.ticksForBeats(4 * BEATS_PER_LINE);
+					Room6.setBossAndCrowd(VadimBossEntity.POSE_IDLE, CrowdMemberEntity.MOOD_HYPE);
+					Room6.soundAllPublic(l, SoundEvents.NOTE_BLOCK_PLING.value(), 1.25f);
+					syncAll(l);
 				}
 			}
 			case SUB_PLAYER_TURN -> {
+				int totalPlayerBeats = rosterNames.size() * 4 * BEATS_PER_LINE;
+				double endBeat = PLAYERS_START_BEAT + totalPlayerBeats;
+				int ti = Math.max(0, Math.min(rosterNames.size() - 1,
+						(int) Math.floor((beat - PLAYERS_START_BEAT) / (4.0 * BEATS_PER_LINE))));
+				if (ti != lastTurnIndex && beat < endBeat) {
+					turnIndex = ti;
+					lastTurnIndex = ti;
+					subTick = 0;
+					Room6.soundAllPublic(l, SoundEvents.NOTE_BLOCK_PLING.value(), 1.25f);
+					syncAll(l);
+				}
+
 				if (subTick % 5 == 0 && turnIndex < rosterIds.size()) {
 					ServerPlayer active = l.getServer().getPlayerList().getPlayer(rosterIds.get(turnIndex));
 					if (active != null && Room6.in(active)) {
@@ -405,36 +454,38 @@ public final class Room6Battle {
 								active.getX(), active.getY() + 2.35, active.getZ(), 5, 0.35, 0.15, 0.35, 0.02);
 					}
 				}
-				if (subTick == TURN_LEAD_TICKS) {
-					Room6.soundAllPublic(l, SoundEvents.NOTE_BLOCK_BELL.value(), 1.3f);
-				}
-				// Если строка истекла (с запасом 10 тиков на задержку Vosk), а оценки нет — ставим МИМО
-				int lt = subTick - TURN_LEAD_TICKS;
-				for (int li = 0; li < 4; li++) {
-					if (lt > (li + 1) * TICKS_PER_LINE + 10 && grades[turnIndex][li] == GRADE_NONE) {
-						grades[turnIndex][li] = GRADE_MISS;
-						recalcTeamAcc();
-						syncAll(l);
+
+				// Проставляем МИМО только после окончания строки + RECOGNITION_GRACE_SEC (1.25 сек — как Round.expire в FreestyleBattle!)
+				boolean expiredAny = false;
+				for (int m = 0; m < rosterNames.size(); m++) {
+					for (int li = 0; li < 4; li++) {
+						double lineEndBeat = PLAYERS_START_BEAT + (m * 4 + li + 1) * BEATS_PER_LINE;
+						if (beat > lineEndBeat + graceBeats && grades[m][li] == GRADE_NONE) {
+							grades[m][li] = GRADE_MISS;
+							expiredAny = true;
+						}
 					}
 				}
-				if (subTick >= subDuration) {
-					for (int li = 0; li < 4; li++) {
-						if (grades[turnIndex][li] == GRADE_NONE) grades[turnIndex][li] = GRADE_MISS;
+				if (expiredAny) {
+					recalcTeamAcc();
+					syncAll(l);
+				}
+
+				if (beat >= endBeat + graceBeats) {
+					for (int m = 0; m < rosterNames.size(); m++) {
+						for (int li = 0; li < 4; li++) {
+							if (grades[m][li] == GRADE_NONE) grades[m][li] = GRADE_MISS;
+						}
 					}
 					recalcTeamAcc();
-					turnIndex++;
-					if (turnIndex < rosterNames.size()) {
-						beginPlayerTurn(l);
-					} else {
-						subPhase = SUB_JUDGING;
-						subTick = 0;
-						subDuration = 260;
-						relaySent = false;
-						judgeWaitTicks = 0;
-						Room6.setBossAndCrowd(VadimBossEntity.POSE_IDLE, CrowdMemberEntity.MOOD_GROOVE);
-						Room6.soundAllPublic(l, ModSounds.ROOM6_DRUMROLL, 1.0f);
-						syncAll(l);
-					}
+					subPhase = SUB_JUDGING;
+					subTick = 0;
+					subDuration = 260;
+					relaySent = false;
+					judgeWaitTicks = 0;
+					Room6.setBossAndCrowd(VadimBossEntity.POSE_IDLE, CrowdMemberEntity.MOOD_GROOVE);
+					Room6.soundAllPublic(l, ModSounds.ROOM6_DRUMROLL, 1.0f);
+					syncAll(l);
 				}
 			}
 			case SUB_JUDGING -> {
@@ -444,7 +495,6 @@ public final class Room6Battle {
 				if (!relaySent && (allArrived || judgeWaitTicks >= 24)) {
 					relaySent = true;
 					if (!dispatchToNextJudge(l)) {
-						// Держим интригу барабанной дроби ~1.8 сек, потом выносим вердикт по Vosk-оценкам!
 						judgeWaitTicks = 225;
 					}
 				}
@@ -485,20 +535,15 @@ public final class Room6Battle {
 		if (subTick % 4 == 0) syncAll(l);
 	}
 
-	private static void beginPlayerTurn(ServerLevel l) {
-		subPhase = SUB_PLAYER_TURN;
-		subTick = 0;
-		subDuration = TURN_TICKS;
-		Room6.setBossAndCrowd(VadimBossEntity.POSE_IDLE, CrowdMemberEntity.MOOD_HYPE);
-		Room6.soundAllPublic(l, SoundEvents.NOTE_BLOCK_PLING.value(), 1.2f);
-		syncAll(l);
+	private static String prettyVadimLine(String raw) {
+		return raw.replace("~", " ");
 	}
 
 	private static double gradeWeight(int g) {
 		return switch (g) {
 			case GRADE_COLD -> 1.0;
 			case GRADE_GOOD -> 0.84;
-			case GRADE_OK -> 0.60;
+			case GRADE_OK -> 0.62;
 			default -> 0.0;
 		};
 	}
@@ -532,7 +577,12 @@ public final class Room6Battle {
 		}
 		if (judge == null) return false;
 
-		String vadimVerse = String.join(" / ", currentVadimVerse);
+		StringBuilder vv = new StringBuilder();
+		for (int i = 0; i < currentVadimVerse.length; i++) {
+			if (i > 0) vv.append(" / ");
+			vv.append(prettyVadimLine(currentVadimVerse[i]));
+		}
+		String vadimVerse = vv.toString();
 		int totalPlayers = rosterNames.size();
 		for (int i = 0; i < totalPlayers; i++) {
 			String name = rosterNames.get(i);
@@ -555,7 +605,6 @@ public final class Room6Battle {
 		return true;
 	}
 
-	/** Локальный судья на базе реальных попаданий в 4 рифмы (Vosk) + активности речи. */
 	private static void finishLocalJudge(ServerLevel l) {
 		recalcTeamAcc();
 		String bestName = rosterNames.isEmpty() ? "MC" : rosterNames.get(0);
@@ -577,7 +626,6 @@ public final class Room6Battle {
 			UploadClip c = uploads.get(i);
 			float sp = c != null ? c.speechRatio : 0f;
 			float rh = c != null ? c.rhythmScore : 0f;
-			// Главный вес — реальные попадания в 4 рифмы через Vosk (80%) + ритм/голос (20%)
 			double total = voskScore * 0.80 + (Math.min(100.0, sp * 110.0) * 0.5 + rh * 0.5) * 0.20;
 			if (!statsLine.isEmpty()) statsLine.append(" · ");
 			statsLine.append(nm).append(" (").append(hits).append("/4)");
@@ -585,7 +633,7 @@ public final class Room6Battle {
 			if (total < worstVal) { worstVal = total; worstName = nm; worstIdx = i; }
 		}
 
-		boolean teamWon = teamAcc >= 0.45f; // порог: в среднем ~2+ попадания из 4 рифм на человека -> победа!
+		boolean teamWon = teamAcc >= 0.45f;
 		List<String> missed = new ArrayList<>();
 		if (worstIdx < grades.length && worstIdx < turnRhymes.size()) {
 			for (int li = 0; li < 4; li++) {
@@ -595,9 +643,7 @@ public final class Room6Battle {
 		String roast = missed.isEmpty()
 				? "едва дотянул рифмы, Вадим перекричал зал (" + statsLine + ")"
 				: "мимо рифм «" + String.join("», «", missed.subList(0, Math.min(2, missed.size()))) + "» (" + statsLine + ")";
-		String comment = teamWon
-				? "Разнесли сцену! " + statsLine
-				: roast;
+		String comment = teamWon ? "Разнесли сцену! " + statsLine : roast;
 		applyVerdict(l, teamWon, bestName, worstName, comment, roast);
 	}
 
@@ -683,20 +729,21 @@ public final class Room6Battle {
 		String activeName = subPhase == SUB_VADIM ? "MC ВАДИМ"
 				: (subPhase == SUB_PLAYER_TURN && turnIndex < rosterNames.size() ? rosterNames.get(turnIndex) : "");
 		UUID activeId = (subPhase == SUB_PLAYER_TURN && turnIndex < rosterIds.size()) ? rosterIds.get(turnIndex) : null;
+		double rBeat = currentRoundBeat();
 
 		for (ServerPlayer p : Room6.playersInRoom6(l)) {
 			if (!ServerPlayNetworking.canSend(p, HubPayloads.Room6BattleState.TYPE)) continue;
-			boolean yourTurn = activeId != null && activeId.equals(p.getUUID()) && subTick >= TURN_LEAD_TICKS;
+			boolean yourTurn = activeId != null && activeId.equals(p.getUUID());
 			ServerPlayNetworking.send(p, new HubPayloads.Room6BattleState(
 					subPhase, roundNum, MAX_ROUNDS, teamPts, vadimPts,
-					subTick, subDuration, turnIndex, activeName, yourTurn,
+					currentBeat.id(), rBeat, subTick, subDuration, turnIndex, activeName, yourTurn,
 					rosterStr, vadimStr, rhymesSb.toString(), gradesSb.toString(), teamAcc,
 					verdictWinner, verdictMvp, verdictWorst, verdictComment, judgeOn));
 		}
 	}
 
 	public static String debug(MinecraftServer server) {
-		return "Battle: sub=" + subPhase + " R" + roundNum + "/" + MAX_ROUNDS + " score=" + teamPts + ":" + vadimPts
-				+ " acc=" + Math.round(teamAcc * 100) + "% onlineJudges=" + judgeClients.size();
+		return "Battle: sub=" + subPhase + " R" + roundNum + "/" + MAX_ROUNDS + " beat=" + currentBeat.label()
+				+ " score=" + teamPts + ":" + vadimPts + " acc=" + Math.round(teamAcc * 100) + "%";
 	}
 }

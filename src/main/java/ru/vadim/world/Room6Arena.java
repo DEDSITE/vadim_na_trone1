@@ -456,9 +456,9 @@ public final class Room6Arena {
 	}
 
 	/** Удобный хелпер: ставит 3D-модель с Y_min = 0 ровно дном на поверхность floorTop. */
-	private static void spawnFloorModel(ServerLevel l, List<Entity> live, String tag, String modelId,
+	private static Display.ItemDisplay spawnFloorModel(ServerLevel l, List<Entity> live, String tag, String modelId,
 			double x, double floorTop, double z, float yawDeg, float scale) {
-		spawnModel(l, live, tag, modelId, x, floorTop + 0.5 * scale, z, yawDeg, scale);
+		return spawnModel(l, live, tag, modelId, x, floorTop + 0.5 * scale, z, yawDeg, scale);
 	}
 
 	static Display.TextDisplay spawnText(ServerLevel l, List<Entity> live, String tag,
@@ -499,6 +499,8 @@ public final class Room6Arena {
 		final List<CrowdMemberEntity> crowd = new ArrayList<>();
 		Display.TextDisplay doorStatus;
 		Display.TextDisplay stageStatus;
+		final Display.ItemDisplay[] micStands = new Display.ItemDisplay[3];
+		final Interaction[] micButtons = new Interaction[3];
 		final Display.TextDisplay[] micLabels = new Display.TextDisplay[3];
 		Display.ItemDisplay pressWallNorth;
 		Display.ItemDisplay pressWallSouth;
@@ -518,9 +520,9 @@ public final class Room6Arena {
 		for (int i = 0; i < PLAYER_SPOTS.length; i++) {
 			Vec3 sp = PLAYER_SPOTS[i];
 			double mx = sp.x, mz = sp.z - 0.90;
-			spawnFloorModel(l, live, tag, "room6_mic_stand", mx, hallFloor, mz, 0f, 1.22f);
-			spawnButton(l, live, tag, micBtnPrefix + i, mx, hallFloor, mz, 1.65f, 2.45f);
-			res.micLabels[i] = spawnText(l, live, tag, mx, hallFloor + 2.15, mz, 0f, 0.72f,
+			res.micStands[i] = spawnFloorModel(l, live, tag, "room6_mic_stand", mx, hallFloor, mz, 0f, 1.28f);
+			res.micButtons[i] = spawnButton(l, live, tag, micBtnPrefix + i, mx, hallFloor, mz, 1.75f, 2.55f);
+			res.micLabels[i] = spawnText(l, live, tag, mx, hallFloor + 2.18, mz, 0f, 0.72f,
 					Display.BillboardConstraints.VERTICAL,
 					Component.literal("МИКРОФОН #" + (i + 1) + "\n").withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD)
 							.append(Component.literal("[ПКМ] Встать к микрофону").withStyle(ChatFormatting.AQUA)));

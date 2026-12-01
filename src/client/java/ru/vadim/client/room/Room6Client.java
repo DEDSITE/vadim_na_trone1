@@ -215,19 +215,23 @@ public final class Room6Client {
 			drawCenteredScaled(g, font, mono("ПРИШЛО ВРЕМЯ · ОДИН УДАР НОЖОМ (ЛКМ)"), w / 2f, by + 7, 0.78f, 0xFFFF8899);
 		}
 
-		// 6. КОМПАКТНАЯ ПЛАШКА В ПРАВОМ ВЕРХНЕМ УГЛУ (статус Клуба «ТРОН»)
-		int pw = 148, ph = 32, px = w - pw - 8, py = 8;
-		g.fill(px - 1, py - 1, px + pw + 1, py + ph + 1, phase >= Room6.PHASE_BETRAYAL ? 0xCCDC2626 : 0xCCA855F7);
-		g.fill(px, py, px + pw, py + ph, 0xD4120A14);
-		drawScaled(g, font, mono("КЛУБ «ТРОН»"), px + 6, py + 5, 0.78f, 0xFFFF8899);
-		String stText = switch (phase) {
-			case Room6.PHASE_BATTLE -> "БАТТЛ · 100 BPM";
-			case Room6.PHASE_BETRAYAL -> aliveCount > 1 ? "ВЫЙДЕТ 1 · ЖИВЫХ: " + aliveCount : "ДВЕРЬ ОТКРЫТА!";
-			case Room6.PHASE_PRESS -> "ПРЕСС · " + Math.round(pressProgress * 100) + "%";
-			default -> "ФИНАЛЬНАЯ АРЕНА";
-		};
-		int stCol = phase >= Room6.PHASE_BETRAYAL ? (aliveCount <= 1 ? 0xFF4ADE80 : 0xFFF87171) : 0xFFFDE047;
-		drawScaled(g, font, sans(stText), px + 6, py + 17, 0.76f, stCol);
+		// 6. КОМПАКТНАЯ ПЛАШКА В ПРАВОМ ВЕРХНЕМ УГЛУ (статус Клуба «ТРОН» — в баттле скрываем, чтобы не мешать ShowHud!)
+		if (phase != Room6.PHASE_BATTLE) {
+			int pw = 166, ph = phase == Room6.PHASE_IDLE ? 42 : 32, px = w - pw - 8, py = 8;
+			g.fill(px - 1, py - 1, px + pw + 1, py + ph + 1, phase >= Room6.PHASE_BETRAYAL ? 0xCCDC2626 : 0xCCA855F7);
+			g.fill(px, py, px + pw, py + ph, 0xD4120A14);
+			drawScaled(g, font, mono("КЛУБ «ТРОН»"), px + 6, py + 5, 0.78f, 0xFFFF8899);
+			String stText = switch (phase) {
+				case Room6.PHASE_BETRAYAL -> aliveCount > 1 ? "ВЫЙДЕТ 1 · ЖИВЫХ: " + aliveCount : "ДВЕРЬ ОТКРЫТА!";
+				case Room6.PHASE_PRESS -> "ПРЕСС · " + Math.round(pressProgress * 100) + "%";
+				default -> "ФИНАЛЬНАЯ АРЕНА";
+			};
+			int stCol = phase >= Room6.PHASE_BETRAYAL ? (aliveCount <= 1 ? 0xFF4ADE80 : 0xFFF87171) : 0xFFFDE047;
+			drawScaled(g, font, sans(stText), px + 6, py + 17, 0.76f, stCol);
+			if (phase == Room6.PHASE_IDLE) {
+				drawScaled(g, font, mono("[K] Микрофон · ПКМ — играть"), px + 6, py + 30, 0.70f, 0xFF6EE6FF);
+			}
+		}
 
 		// 7. СРОЧНЫЙ БАННЕР ВВЕРХУ ПО ЦЕНТРУ
 		if (bannerTicks > 0 && !banner.isEmpty()) {

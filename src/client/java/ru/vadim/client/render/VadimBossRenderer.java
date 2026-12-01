@@ -40,8 +40,9 @@ public class VadimBossRenderer extends HumanoidMobRenderer<VadimBossEntity, Vadi
 		if (s.bossPose == VadimBossEntity.POSE_DEFEATED) {
 			ps.translate(0.0f, 0.34f, 0.0f); // опустился на колени
 		} else if (s.bossPose == VadimBossEntity.POSE_RAP || s.bossPose == VadimBossEntity.POSE_RAGE) {
-			float beat = (s.ageInTicks / 20.0f) * (100.0f / 60.0f) * Mth.TWO_PI;
-			float bounce = Math.abs(Mth.sin(beat * 0.5f)) * (s.bossPose == VadimBossEntity.POSE_RAGE ? 0.09f : 0.05f);
+			float bpm = (float) ru.vadim.client.room.Room6BeatPlayer.bpm();
+			float beat = (s.ageInTicks / 20.0f) * (bpm / 60.0f) * Mth.TWO_PI;
+			float bounce = Math.abs(Mth.sin(beat * 0.5f)) * (s.bossPose == VadimBossEntity.POSE_RAGE ? 0.11f : 0.07f);
 			ps.translate(0.0f, -bounce, 0.0f);
 		}
 	}
@@ -57,7 +58,8 @@ public class VadimBossRenderer extends HumanoidMobRenderer<VadimBossEntity, Vadi
 		public void setupAnim(State s) {
 			super.setupAnim(s);
 			float t = s.ageInTicks / 20.0f;
-			float beat = t * (100.0f / 60.0f) * Mth.TWO_PI; // 100 BPM!
+			float bpm = (float) ru.vadim.client.room.Room6BeatPlayer.bpm();
+			float beat = t * (bpm / 60.0f) * Mth.TWO_PI; // точный кач под BPM текущего бита!
 			if (s.bossPose == VadimBossEntity.POSE_DEFEATED) {
 				// Повержен: голова опущена, руки бессильно висят вперёд
 				head.xRot = 0.65f;

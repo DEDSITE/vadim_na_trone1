@@ -18,18 +18,23 @@ public abstract class GameRendererMixin {
 		HorrorPost.render(deltaTracker.getGameTimeDeltaTicks());
 	}
 
-	/** Катсцена с новостями и зум камеры оператора в комнате 4. */
+	/** Катсцена с новостями, зум камеры оператора в комнате 4 и зум на MC Вадима в комнате 6! */
 	@com.llamalad7.mixinextras.injector.ModifyReturnValue(method = "getFov", at = @At("RETURN"))
 	private float vadim$newsFov(float fov, net.minecraft.client.Camera camera, float partialTick, boolean useFovSetting) {
 		if (useFovSetting && ru.vadim.client.news.ClientNews.active()) return 60f;
 		if (useFovSetting && ru.vadim.client.room.Room4CameraClient.nightActive()) return fov * ru.vadim.client.room.Room4CameraClient.fovScale();
+		if (useFovSetting) {
+			float r6 = ru.vadim.client.room.Room6BattleClient.fovScale();
+			if (Math.abs(r6 - 1.0f) > 0.0005f) return fov * r6;
+		}
 		return fov;
 	}
 
-	/** Камера видеонаблюдения в цеху: её кадр рисуем до основного (в свою текстуру). */
+	/** Камера видеонаблюдения в цеху + плавное наведение камеры на MC Вадима во время его куплета в комнате 6. */
 	@Inject(method = "renderLevel", at = @At("HEAD"))
 	private void vadim$cctv(DeltaTracker deltaTracker, CallbackInfo ci) {
 		ru.vadim.client.zavod.CctvFeed.render(deltaTracker);
+		ru.vadim.client.room.Room6BattleClient.onRenderFrame();
 	}
 
 	/** Финал завода: качание в газу, падение на бок, подъём с пола + тряска лифта комнаты 4. */
