@@ -419,6 +419,7 @@ public final class Room4 {
 		if (p.isPassenger()) p.stopRiding();
 		p.teleportTo(l, sp.x, sp.y, sp.z, Set.of(), (float) yaw, 0f, true);
 		p.fallDistance = 0;
+		p.setHealth(p.getMaxHealth());
 		if (ServerPlayNetworking.canSend(p, HubPayloads.ZavodFinal.TYPE)) ServerPlayNetworking.send(p, new HubPayloads.ZavodFinal(3, 0));
 	}
 

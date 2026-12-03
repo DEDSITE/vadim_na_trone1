@@ -70,7 +70,7 @@ public final class Hub {
 				|| src.is(net.minecraft.tags.DamageTypeTags.BYPASSES_INVULNERABILITY)
 				|| (e.level().dimension() == Places.ROOMS && Room3.damageAllowed(e, src))
 				|| Room4Power.in(e)   // бэкрумс: улыбаки и разлучник бьют
-				|| Room5.in(e)        // казино: кредит кровью, череп Вадима, колесо-шок
+				|| (Room5.in(e) && src.is(net.minecraft.world.damagesource.DamageTypes.MAGIC)) // казино: ТОЛЬКО урон от «Кредита кровью» (без PvP и падений!)
 				|| Room6.in(e));      // клуб «ТРОН»: нож в 1 клик и Комната-Пресс
 		// старые таблички из сохранения подгружаются уже после старта сервера — убираем дубли при загрузке
 		net.fabricmc.fabric.api.event.lifecycle.v1.ServerEntityEvents.ENTITY_LOAD.register((e, level) -> {

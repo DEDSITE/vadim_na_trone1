@@ -20,6 +20,7 @@ import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.protocol.game.ClientboundSetHealthPacket;
 import net.minecraft.network.protocol.game.ClientboundSoundPacket;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
@@ -115,6 +116,7 @@ public final class Room5 {
 	private static int eventTicks = 0;
 	private static int taxTimer = TAX_PERIOD;
 	private static final Set<UUID> deadPlayers = new HashSet<>();
+	private static final Set<UUID> enteredHealthy = new HashSet<>();
 	private static final Map<UUID, String> pendingBanner = new HashMap<>();
 	private static final Map<UUID, Long> lastInteract = new HashMap<>();
 	private static boolean vaultOpened = false;
@@ -707,6 +709,20 @@ public final class Room5 {
 		}
 	}
 
+	/** Полное восстановление ХП и сброс эффектов/инерции при переходе в Комнату 5 (с принудительной синхронизацией клиенту!). */
+	private static void restoreFullHealth(ServerPlayer p) {
+		p.fallDistance = 0f;
+		p.setDeltaMovement(Vec3.ZERO);
+		p.clearFire();
+		p.removeAllEffects();
+		p.setAbsorptionAmount(0f);
+		p.setHealth(p.getMaxHealth());
+		p.getFoodData().setFoodLevel(17);
+		p.getFoodData().setSaturation(0f);
+		p.resetSentInfo();
+		p.connection.send(new ClientboundSetHealthPacket(p.getHealth(), 17, 0f));
+	}
+
 	/** Кинематографичный приезд из Комнаты 4: игроки появляются в кабине лифта в темноте → свет загорается → ДИНЬ! → разъезжаются золотые двери! */
 	public static void startElevatorArrival(ServerLevel l, List<ServerPlayer> players) {
 		if (bankBoard == null || bankBoard.isRemoved()) setup(l);
@@ -724,10 +740,8 @@ public final class Room5 {
 			if (!p.isCreative()) p.setGameMode(GameType.ADVENTURE);
 			double[] o = offs[idx++ % offs.length];
 			p.teleportTo(l, LIFT_CABIN.x + o[0], LIFT_CABIN.y, LIFT_CABIN.z + o[1], Set.of(), 0f, 0f, true);
-			p.fallDistance = 0;
-			p.setHealth(p.getMaxHealth());
-			p.getFoodData().setFoodLevel(17);
-			p.getFoodData().setSaturation(0f);
+			restoreFullHealth(p);
+			enteredHealthy.add(p.getUUID());
 			if (!st.started.contains(p.getUUID().toString())) {
 				st.started.add(p.getUUID().toString());
 				st.setDirty();
@@ -1089,10 +1103,8 @@ public final class Room5 {
 		Room5Mine.stripMinePick(p);
 		if (!p.isCreative()) p.setGameMode(GameType.ADVENTURE);
 		p.teleportTo(l, SPAWN.x, SPAWN.y, SPAWN.z, Set.of(), 0f, 0f, true);
-		p.fallDistance = 0;
-		p.setHealth(p.getMaxHealth());
-		p.getFoodData().setFoodLevel(17);
-		p.getFoodData().setSaturation(0f);
+		restoreFullHealth(p);
+		enteredHealthy.add(p.getUUID());
 		CState st = state(l.getServer());
 		if (!st.started.contains(p.getUUID().toString())) {
 			st.started.add(p.getUUID().toString());
@@ -1200,10 +1212,8 @@ public final class Room5 {
 		ServerPlayer target = l.getServer().getPlayerList().getPlayer(targetId);
 		if (target != null) {
 			if (!target.isCreative()) target.setGameMode(GameType.ADVENTURE);
-			target.setHealth(target.getMaxHealth());
-			target.getFoodData().setFoodLevel(17);
-			target.getFoodData().setSaturation(0f);
 			target.teleportTo(l, CX + 0.5, FLOOR + 2.0, CZ + 3.5, Set.of(), 180f, 0f, true);
+			restoreFullHealth(target);
 			l.sendParticles(ParticleTypes.TOTEM_OF_UNDYING, CX + 0.5, FLOOR + 2.8, CZ + 3.5, 30, 0.4, 0.5, 0.4, 0.15);
 			l.playSound(null, CX + 0.5, FLOOR + 2.5, CZ + 3.5, SoundEvents.TOTEM_USE, SoundSource.PLAYERS, 0.9f, 1.0f);
 			notifyAll(l, target.getName().getString() + " ВЫКУПЛЕН (БОЛЬШЕ ВЫКУПИТЬ НЕЛЬЗЯ)!");
@@ -1355,10 +1365,23 @@ public final class Room5 {
 	private static void tick(MinecraftServer server) {
 		ServerLevel l = Places.rooms(server);
 		if (l == null) return;
+		if (!enteredHealthy.isEmpty()) {
+			enteredHealthy.removeIf(id -> {
+				ServerPlayer sp = server.getPlayerList().getPlayer(id);
+				return sp == null || (!in(sp) && !Room5Mine.in(sp));
+			});
+		}
 		List<ServerPlayer> here = playersInRoom5(l);
 		if (here.isEmpty()) return;
 		long now = server.getTickCount();
 		CState st = state(server);
+
+		// При любом новом входе в Комнату 5 (лифт из 4-й, телепорт, перезаход — кроме возврата с Каторги) сразу восстанавливаем 100% ХП!
+		for (ServerPlayer p : here) {
+			if (!p.isSpectator() && enteredHealthy.add(p.getUUID())) {
+				restoreFullHealth(p);
+			}
+		}
 
 		if (bankBoard == null || bankBoard.isRemoved()) setup(l);
 		if (st.won != vaultOpened) buildVaultFrame(l, st.won);
@@ -1385,6 +1408,9 @@ public final class Room5 {
 			}
 			if (elevatorTimer == 46) {
 				setElevatorBarriers(l, false);
+				for (ServerPlayer p : here) {
+					if (!p.isSpectator() && p.getHealth() < p.getMaxHealth()) restoreFullHealth(p);
+				}
 				l.sendParticles(new DustParticleOptions(0xFACC15, 1.3f), CX + 0.5, FLOOR + 2.3, Z0 + 1.1, 28, 1.1, 0.9, 0.3, 0.04);
 			}
 			if (elevatorTimer >= 66) {
@@ -1486,6 +1512,7 @@ public final class Room5 {
 		st.revivedOnce.clear();
 		st.setDirty();
 		deadPlayers.clear();
+		enteredHealthy.clear();
 		activeEvent = EV_NONE;
 		eventTicks = 0;
 		taxTimer = TAX_PERIOD;

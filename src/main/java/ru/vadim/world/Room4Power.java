@@ -505,6 +505,10 @@ public final class Room4Power {
 	}
 
 	private static void smilersTick(ServerLevel l, List<ServerPlayer> here, long now) {
+		if (Room4Final.liftBusy()) {
+			for (UUID id : new ArrayList<>(smilers.keySet())) dissolve(l, id, null);
+			return;
+		}
 		for (UUID id : new ArrayList<>(smilers.keySet())) if (l.getServer().getPlayerList().getPlayer(id) == null || !here.contains(l.getServer().getPlayerList().getPlayer(id)))
 			dissolve(l, id, null);
 		boolean panic = Room4Final.isEscapePanic(l.getServer());
