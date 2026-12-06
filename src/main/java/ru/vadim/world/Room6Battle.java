@@ -73,7 +73,7 @@ public final class Room6Battle {
 	public static final int VADIM_START_BEAT = COUNTIN_BEATS; // 8
 	public static final int VADIM_LINES = 4;
 	public static final int PLAYERS_START_BEAT = VADIM_START_BEAT + VADIM_LINES * BEATS_PER_LINE; // 24
-	public static final double RECOGNITION_GRACE_SEC = 1.25;
+	public static final double RECOGNITION_GRACE_SEC = 2.0; // запас на задержку старта Windows-аудио по Radmin + дочитывание 4-й строки Vosk!
 
 	/** Честный порог для локального Vosk (без ложных проигрышей от ошибок 44-МБ модели; смысл и бред оценивает ИИ-судья). */
 	public static final double BOSS_WIN_THRESHOLD = 0.62;

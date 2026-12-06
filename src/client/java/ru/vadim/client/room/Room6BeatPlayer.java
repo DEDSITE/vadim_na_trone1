@@ -39,9 +39,12 @@ public final class Room6BeatPlayer {
 	private static volatile int generation = 0;
 	private static volatile int playEpoch = 0;
 	private static volatile float targetVol = 0f;
-	private static volatile long anchorNano = 0L;
-	private static volatile double anchorAudioSec = 0.0;
-	private static volatile long startNano = 0L;
+	private static SourceDataLine activeLine = null;
+	private static int activeRate = 24000;
+	private static long lastFrames = -1L;
+	private static long lastChangeNano = 0L;
+	private static double lastTime = 0.0;
+	private static long fallbackStartNano = 0L;
 	private static Thread thread;
 
 	private Room6BeatPlayer() {}
@@ -70,9 +73,11 @@ public final class Room6BeatPlayer {
 	public static synchronized void startBeat(Room6Beats.Beat beat) {
 		stop();
 		activeBeat = beat != null ? beat : Room6Beats.DEFAULT;
-		startNano = 0L;
-		anchorNano = 0L;
-		anchorAudioSec = 0.0;
+		activeLine = null;
+		lastFrames = -1L;
+		lastChangeNano = 0L;
+		lastTime = 0.0;
+		fallbackStartNano = 0L;
 		Minecraft mc = Minecraft.getInstance();
 		if (mc != null && mc.options != null) {
 			float userVol = mc.options.getSoundSourceVolume(SoundSource.MASTER) * mc.options.getSoundSourceVolume(SoundSource.RECORDS);
@@ -87,12 +92,24 @@ public final class Room6BeatPlayer {
 		startBeat(activeBeat);
 	}
 
-	/** Точное время проигрывания бита в секундах (как BeatPlayer.timeAt(nano) в FreestyleBattle!). */
-	public static double timeAt(long nano) {
-		long an = anchorNano;
-		if (an == 0L) return 0.0;
-		double dt = Math.max(0.0, (nano - an) / 1_000_000_000.0);
-		return Math.max(0.0, anchorAudioSec + dt);
+	/** 1-в-1 порт BeatPlayer.timeAt(nano) из FreestyleBattle: строго монотонные аудио-часы без дёрганья на Windows! */
+	public static synchronized double timeAt(long nano) {
+		SourceDataLine l = activeLine;
+		if (l == null) {
+			if (fallbackStartNano == 0L) return 0.0;
+			double t = Math.max(0.0, (nano - fallbackStartNano) / 1_000_000_000.0);
+			lastTime = Math.max(lastTime, t);
+			return lastTime;
+		}
+		long frames = l.getLongFramePosition();
+		if (frames != lastFrames) {
+			lastFrames = frames;
+			lastChangeNano = System.nanoTime();
+		}
+		if (frames == 0L) return 0.0;
+		double dt = Math.min(0.1, Math.max(0.0, (nano - lastChangeNano) / 1_000_000_000.0));
+		lastTime = Math.max(lastTime, frames / (double) activeRate + dt);
+		return lastTime;
 	}
 
 	public static double time() {
@@ -125,6 +142,8 @@ public final class Room6BeatPlayer {
 		running = false;
 		generation++;
 		targetVol = 0f;
+		activeLine = null;
+		fallbackStartNano = 0L;
 		thread = null;
 	}
 
@@ -179,10 +198,17 @@ public final class Room6BeatPlayer {
 			line = (SourceDataLine) AudioSystem.getLine(new DataLine.Info(SourceDataLine.class, fmt));
 			line.open(fmt, sr / 10 * 2); // ~100 мс буфер для минимальной задержки
 			line.start();
-			startNano = System.nanoTime();
-			anchorNano = startNano;
-			anchorAudioSec = 0.0;
-			playEpoch++;
+			synchronized (Room6BeatPlayer.class) {
+				if (running && generation == gen) {
+					activeLine = line;
+					activeRate = sr;
+					lastFrames = -1L;
+					lastChangeNano = System.nanoTime();
+					lastTime = 0.0;
+					fallbackStartNano = 0L;
+					playEpoch++;
+				}
+			}
 
 			short[] src = tr.pcm();
 			int len = src.length;
@@ -202,20 +228,20 @@ public final class Room6BeatPlayer {
 					buf[i * 2 + 1] = (byte) ((s >> 8) & 0xFF);
 				}
 				line.write(buf, 0, buf.length);
-				// Точная привязка аудио-часов к реально прозвучавшим сэмплам SourceDataLine!
-				long playedFrames = line.getLongFramePosition();
-				anchorAudioSec = playedFrames / (double) sr;
-				anchorNano = System.nanoTime();
 			}
 		} catch (Throwable t) {
-			if (anchorNano == 0L) {
-				startNano = System.nanoTime();
-				anchorNano = startNano;
-				anchorAudioSec = 0.0;
-				playEpoch++;
+			synchronized (Room6BeatPlayer.class) {
+				if (activeLine == null && fallbackStartNano == 0L) {
+					fallbackStartNano = System.nanoTime();
+					lastTime = 0.0;
+					playEpoch++;
+				}
 			}
 			VadimNaTrone.LOG.warn("[room6] Ошибка битплеера ({}): {}", beat.id(), t.toString());
 		} finally {
+			synchronized (Room6BeatPlayer.class) {
+				if (activeLine == line) activeLine = null;
+			}
 			if (line != null) try { line.stop(); line.close(); } catch (Throwable ignored) {}
 			if (generation == gen) running = false;
 		}
