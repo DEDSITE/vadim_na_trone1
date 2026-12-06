@@ -237,20 +237,20 @@ public final class Room6Vosk {
 		}
 	}
 
-	/** Строгое сопоставление целевого слова-рифмы (точное совпадение или падежное окончание от 4+ букв, без левых подстрок). */
+	/** Сопоставление целевого слова-рифмы (точное, падежные окончания в т.ч. для 3-буквенных слов типа ЗАЛ/ЗУБ/БИТ). */
 	public static boolean matchesRhyme(String heard, String target) {
 		if (heard == null || target == null) return false;
 		String h = normalize(heard);
 		String t = normalize(target);
 		if (h.isEmpty() || t.isEmpty()) return false;
 		if (h.equals(t)) return true;
-		if (t.length() >= 4 && h.length() >= 4) {
-			int minLen = Math.min(h.length(), t.length());
-			int maxLen = Math.max(h.length(), t.length());
-			if (maxLen - minLen <= 2) {
-				int reqPrefix = Math.max(4, t.length() - 1);
-				if (minLen >= reqPrefix && h.regionMatches(0, t, 0, reqPrefix)) return true;
-			}
+		if ((h.contains(t) || t.contains(h)) && Math.min(h.length(), t.length()) >= 3 && Math.abs(h.length() - t.length()) <= 3) {
+			return true;
+		}
+		int minLen = Math.min(h.length(), t.length());
+		if (minLen >= 4) {
+			int reqPrefix = Math.max(4, minLen - 1);
+			if (h.regionMatches(0, t, 0, reqPrefix)) return true;
 		}
 		return false;
 	}

@@ -75,9 +75,9 @@ public final class Room6Battle {
 	public static final int PLAYERS_START_BEAT = VADIM_START_BEAT + VADIM_LINES * BEATS_PER_LINE; // 24
 	public static final double RECOGNITION_GRACE_SEC = 1.25;
 
-	/** Строгость локального судьи выставлена на максимум (Босс Тир 5, как Warden/Dragon в FreestyleBattle). */
-	public static final double BOSS_WIN_THRESHOLD = 0.72;
-	public static final double BOSS_MIN_PLAYER_FLOOR = 0.45;
+	/** Честный порог для локального Vosk (без ложных проигрышей от ошибок 44-МБ модели; смысл и бред оценивает ИИ-судья). */
+	public static final double BOSS_WIN_THRESHOLD = 0.62;
+	public static final double BOSS_MIN_PLAYER_FLOOR = 0.35;
 
 	public static final int VERDICT_TICKS = 140; // 7.0 сек показ вердикта
 	public static final int DEFEAT_TICKS = 150;  // 7.5 сек экран поражения
@@ -740,18 +740,12 @@ public final class Room6Battle {
 
 			double mult = 1.0;
 			String reason = "";
-			if (c != null && sp < 0.20f) {
-				mult = 0.30;
-				reason = "почти молчал в микрофон";
-			} else if (hasVoskTr && (uniqueLead.size() < 4 || leadLines < 2)) {
-				mult = 0.45;
-				reason = "кидал только последние слова / нёс невнятную хуйню без строк";
-			} else if (hasVoskTr && (uniqueLead.size() < 7 || leadLines < 3)) {
-				mult = 0.72;
-				reason = "слабые пустые строки, не дотянул до уровня босса";
-			} else if (c != null && rh < 32f) {
-				mult = 0.85;
-				reason = "сбился с бита — флоу рассыпался";
+			if (c != null && hits == 0 && sp < 0.08f) {
+				mult = 0.25;
+				reason = "промолчал в микрофон";
+			} else if (c != null && sp < 0.10f && leadLines == 0) {
+				mult = 0.65;
+				reason = "почти молчал до последнего слова";
 			}
 
 			double eff = lineAcc * mult;
@@ -782,9 +776,9 @@ public final class Room6Battle {
 		} else if (!missed.isEmpty()) {
 			roast = "мимо рифм «" + String.join("», «", missed.subList(0, Math.min(2, missed.size()))) + "» (" + statsLine + ")";
 		} else {
-			roast = "не дожал до порога Босса 72% (" + statsLine + ")";
+			roast = "не дотянул до порога Босса (" + statsLine + ")";
 		}
-		String comment = teamWon ? "Разнесли сцену на Тире 5! " + statsLine : roast;
+		String comment = teamWon ? "Разнесли сцену! " + statsLine : roast;
 		applyVerdict(l, teamWon, bestName, worstName, comment, roast);
 	}
 

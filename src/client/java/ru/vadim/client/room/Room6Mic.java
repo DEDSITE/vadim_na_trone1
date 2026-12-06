@@ -35,12 +35,9 @@ public final class Room6Mic {
 	public static final AudioFormat FORMAT = new AudioFormat(RATE, 16, 1, true, false);
 	private static final int CHUNK_BYTES = 16384;
 	private static final int MAX_SAMPLES = RATE * 16;
-	private static final double LATENCY_SEC = 0.08; // компенсация стандартной буферной задержки mic+выход
-	private static final double WINDOW_BEATS = 0.72; // строгий Тир-5 Босс (как в FreestyleBattle: попадать чётко на 4-ю долю!)
-	private static final float MIN_FINAL_CONF = 0.52f;
-	private static final float MIN_PARTIAL_CONF = 0.65f;
-	private static final float MIN_LEAD_FILL_REJECT = 0.14f; // <14% речи на долях 1–3 = промолчал и бросил только ласт слово → МИМО!
-	private static final float MIN_LEAD_FILL_CAP = 0.28f;    // <28% речи на долях 1–3 = capByVoice (максимум ПРОХЛАДНО)
+	private static final double LATENCY_SEC = 0.12; // компенсация буферной задержки Windows/macOS TargetDataLine + выход
+	private static final double WINDOW_BEATS = 1.25; // честное окно вокруг 4-й доли (учитывает задержку Windows-микрофонов и 135 BPM)
+	private static final float MIN_LEAD_FILL_CAP = 0.15f; // как capByVoice в FreestyleBattle: никогда не сбрасывает в МИМО, лишь снижает до ПРОХЛАДНО при полной тишине до рифмы
 
 	private static final int[] INDEX_TABLE = {-1,-1,-1,-1,2,4,6,8,-1,-1,-1,-1,2,4,6,8};
 	private static final int[] STEP_TABLE = {
@@ -279,9 +276,9 @@ public final class Room6Mic {
 					sumSq += s * (double) s;
 				}
 				double rms = Math.sqrt(sumSq / Math.max(1, cnt));
-				noiseFloor = rms < noiseFloor ? rms : (noiseFloor * 1.003 + 0.5);
-				boolean voiced = rms > Math.max(noiseFloor * 3.5, 400.0);
-				liveLevel = (float) Math.min(1.0, rms / 6000.0);
+				noiseFloor = rms < noiseFloor ? rms : Math.min(450.0, noiseFloor * 1.002 + 0.3);
+				boolean voiced = rms > Math.max(noiseFloor * 2.6, 240.0);
+				liveLevel = (float) Math.min(1.0, rms / 5000.0);
 
 				// 3. Пишем PCM и статистику речи ТОЛЬКО во время твоего 16-дольного хода (отдельно считаем доли 1–3 до рифмы)!
 				if (curBeat >= capMyStartBeat - 0.5 && curBeat <= capMyEndBeat + 1.0) {
@@ -370,16 +367,14 @@ public final class Room6Mic {
 		}
 	}
 
-	/** Как Session.acceptWords(): финальные слова с conf >= 0.52 сразу, частичные >= 0.65 — после 2 подтверждений! */
+	/** Как Session.acceptWords() в FreestyleBattle: без отбраковки по conf (русский small-Vosk часто даёт 0.35–0.5 на верные слова!). */
 	private static Set<String> acceptWords(List<Room6Vosk.Word> words, Set<String> prevPartial, double micOffset) {
 		Set<String> nextPartial = new HashSet<>();
 		for (Room6Vosk.Word w : words) {
 			if (!w.partial()) {
-				if (w.conf() < MIN_FINAL_CONF) continue;
 				lastHeardWord = w.text();
 				gradeWord(w, micOffset);
 			} else {
-				if (w.conf() < MIN_PARTIAL_CONF) continue;
 				String key = w.text() + "@" + Math.round(w.start() * 10.0);
 				nextPartial.add(key);
 				if (prevPartial.contains(key)) {
@@ -392,10 +387,9 @@ public final class Room6Mic {
 	}
 
 	/**
-	 * Строгий Босс Тир-5 порт Round.onWord + Round.capByVoice из FreestyleBattle:
-	 * - Узкое окно ±0.72 доли вокруг 4-й доли.
-	 * - Анти-халтура в реальном времени: если на долях 1–3 перед рифмой была тишина (<14% голоса),
-	 *   вбрасывание одного последнего слова СРАЗУ бракуется как МИМО! При слабой подводке (<28%) — потолок ПРОХЛАДНО.
+	 * Честный порт Round.onWord + Round.capByVoice из FreestyleBattle:
+	 * - Окно ±1.25 доли вокруг 4-й доли (нормально переживает задержку Windows-драйвера и быстрые 135 BPM).
+	 * - Никогда не превращает распознанную рифму в МИМО из-за тихого микрофона (только capByVoice → ПРОХЛАДНО при полной тишине на долях 1–3).
 	 */
 	private static void gradeWord(Room6Vosk.Word w, double micOffset) {
 		double musicSec = w.start() + micOffset - LATENCY_SEC;
@@ -414,21 +408,16 @@ public final class Room6Mic {
 		}
 		if (bestIdx < 0) return;
 
+		double windowMs = WINDOW_BEATS * capBeat.beatLength() * 1000.0;
+		double errorMs = bestAbsDelta * capBeat.beatLength() * 1000.0;
+		double coldMs = Math.max(220.0, windowMs * 0.42);
+		double goodMs = Math.max(420.0, windowMs * 0.72);
+		int grade = errorMs <= coldMs ? Room6Battle.GRADE_COLD
+				: (errorMs <= goodMs ? Room6Battle.GRADE_GOOD : Room6Battle.GRADE_OK);
+
 		float leadFill = lineLeadFrames[bestIdx] >= 12
 				? (float) lineLeadVoiced[bestIdx] / lineLeadFrames[bestIdx]
 				: 1.0f;
-		if (leadFill < MIN_LEAD_FILL_REJECT) {
-			// Промолчал всю строку и выкрикнул только последнее слово — жёстко бракуем!
-			emitGrade(bestIdx, Room6Battle.GRADE_MISS, w.text());
-			return;
-		}
-
-		double windowMs = WINDOW_BEATS * capBeat.beatLength() * 1000.0;
-		double errorMs = bestAbsDelta * capBeat.beatLength() * 1000.0;
-		double coldMs = Math.max(115.0, windowMs * 0.34);
-		double goodMs = Math.max(220.0, windowMs * 0.64);
-		int grade = errorMs <= coldMs ? Room6Battle.GRADE_COLD
-				: (errorMs <= goodMs ? Room6Battle.GRADE_GOOD : Room6Battle.GRADE_OK);
 		if (leadFill < MIN_LEAD_FILL_CAP && grade > Room6Battle.GRADE_OK) {
 			grade = Room6Battle.GRADE_OK;
 		}

@@ -260,8 +260,8 @@ public final class Room6BattleClient {
 	private static void showStatus(net.minecraft.client.player.LocalPlayer p) {
 		if (p == null) return;
 		p.displayClientMessage(Component.literal("=== Комната 6 · Судья, Vosk & Микрофон ===").withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD), false);
-		p.displayClientMessage(Component.literal("Локальный Vosk (русский, Тир 5 Босс): "
-				+ (Room6Vosk.isReady() ? "ГОТОВ (строгий режим: порог 72% + проверка текста)"
+		p.displayClientMessage(Component.literal("Локальный Vosk (русский): "
+				+ (Room6Vosk.isReady() ? "ГОТОВ (офлайн-режим: порог 62%)"
 				: (Room6Vosk.isLoading() ? "загружается..." : "ошибка (" + Room6Vosk.error() + ")")))
 				.withStyle(Room6Vosk.isReady() ? ChatFormatting.GREEN : ChatFormatting.YELLOW), false);
 		p.displayClientMessage(Component.literal("ИИ-судья (понимает смысл и палит бред): "
