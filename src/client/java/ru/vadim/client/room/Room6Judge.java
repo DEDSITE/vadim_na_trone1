@@ -10,7 +10,9 @@ import ru.vadim.VadimNaTrone;
 import ru.vadim.net.HubPayloads;
 
 import java.io.ByteArrayOutputStream;
+import java.net.Authenticator;
 import java.net.InetSocketAddress;
+import java.net.PasswordAuthentication;
 import java.net.ProxySelector;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -20,18 +22,25 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Base64;
+import java.util.Comparator;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
+import java.util.Set;
 import java.util.function.Consumer;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Клиентский ИИ-судья для рэп-баттла 3 MC vs Вадим (Комната 6):
  * - Работает у ЛЮБОГО одного игрока в пати с ключом (не важно, кто хостит сервер!).
  * - Поддерживает бесплатный Groq (gsk_... -> Whisper-large-v3-turbo + Llama-3.3-70b),
- *   бесплатный Google Gemini (AIza... -> gemini-2.5-flash напрямую по WAV-аудио!) и любой custom OpenAI URL.
+ *   бесплатный Google Gemini (AIza... -> автоподбор актуальной Gemini Flash напрямую по WAV-аудио!) и любой custom OpenAI URL.
  * - Поддерживает локальный HTTP-прокси (например 127.0.0.1:10808 от Hiddify/v2rayN), чтобы не трогать пинг Radmin!
  * - Настройки сохраняются локально в config/vadim-judge.properties и никогда не светятся в чате.
  */
@@ -41,8 +50,10 @@ public final class Room6Judge {
 	private static String apiKey = "";
 	private static String customUrl = "";
 	private static String modelOverride = "";
-	private static String proxySpec = ""; // host:port
+	private static String proxySpec = ""; // host:port или login:pass@host:port
 	private static String micName = "";
+	private static volatile String discoveredGeminiModel = "";
+	private static final Pattern GEMINI_VER = Pattern.compile("gemini-(\\d+)(?:\\.(\\d+))?");
 
 	// Буфер входящих от сервера записей раунда для судейства
 	private static int relayRound = -1;
@@ -117,12 +128,27 @@ public final class Room6Judge {
 
 	public static void setApiKey(String key) {
 		apiKey = key == null ? "" : key.trim();
+		discoveredGeminiModel = "";
 		save();
 		announceToServer();
 	}
 
+	public static void setModel(String model) {
+		modelOverride = (model == null || model.equalsIgnoreCase("auto") || model.equalsIgnoreCase("default") || model.equalsIgnoreCase("off"))
+				? "" : model.trim();
+		discoveredGeminiModel = "";
+		save();
+	}
+
+	public static String activeModelHint() {
+		if (!modelOverride.isEmpty()) return modelOverride;
+		if (!discoveredGeminiModel.isEmpty()) return discoveredGeminiModel;
+		return providerName().equals("gemini") ? "auto (Gemini Flash)" : providerName();
+	}
+
 	public static void setProxy(String spec) {
 		proxySpec = (spec == null || spec.equalsIgnoreCase("off") || spec.equalsIgnoreCase("none")) ? "" : spec.trim();
+		discoveredGeminiModel = "";
 		save();
 	}
 
@@ -147,18 +173,164 @@ public final class Room6Judge {
 	}
 
 	private static HttpClient buildClient() {
-		HttpClient.Builder b = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(8));
+		HttpClient.Builder b = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10));
 		if (!proxySpec.isEmpty()) {
-			String clean = proxySpec.replace("http://", "").replace("https://", "");
+			String clean = proxySpec.replace("http://", "").replace("https://", "").trim();
+			while (clean.endsWith("/")) clean = clean.substring(0, clean.length() - 1);
+			String user = "", pass = "";
+			int at = clean.lastIndexOf('@');
+			if (at >= 0) {
+				String auth = clean.substring(0, at);
+				clean = clean.substring(at + 1);
+				int colon = auth.indexOf(':');
+				user = colon >= 0 ? auth.substring(0, colon) : auth;
+				pass = colon >= 0 ? auth.substring(colon + 1) : "";
+			}
 			String[] parts = clean.split(":");
-			if (parts.length == 2) {
+			if (parts.length >= 2) {
 				try {
 					int port = Integer.parseInt(parts[1].trim());
 					b.proxy(ProxySelector.of(new InetSocketAddress(parts[0].trim(), port)));
+					if (parts.length == 4 && user.isEmpty()) {
+						user = parts[2].trim();
+						pass = parts[3].trim();
+					}
+					if (!user.isEmpty()) {
+						final String u = user, p = pass;
+						b.authenticator(new Authenticator() {
+							@Override protected PasswordAuthentication getPasswordAuthentication() {
+								return new PasswordAuthentication(u, p.toCharArray());
+							}
+						});
+					}
 				} catch (Exception ignored) {}
 			}
 		}
 		return b.build();
+	}
+
+	/** Запрашивает у Google актуальный список моделей для этого ключа и сортирует лучшие быстрые Flash-модели сверху. */
+	private static List<String> discoverGeminiCandidates(HttpClient http) {
+		Set<String> out = new LinkedHashSet<>();
+		try {
+			String listUrl = "https://generativelanguage.googleapis.com/v1beta/models?pageSize=100&key=" + apiKey;
+			HttpRequest req = HttpRequest.newBuilder(URI.create(listUrl))
+					.timeout(Duration.ofSeconds(8))
+					.GET()
+					.build();
+			HttpResponse<String> r = http.send(req, HttpResponse.BodyHandlers.ofString());
+			if (r.statusCode() == 200) {
+				JsonObject root = JsonParser.parseString(r.body()).getAsJsonObject();
+				if (root.has("models") && root.get("models").isJsonArray()) {
+					record Cand(String id, int score) {}
+					List<Cand> cands = new ArrayList<>();
+					for (var el : root.getAsJsonArray("models")) {
+						if (!el.isJsonObject()) continue;
+						JsonObject m = el.getAsJsonObject();
+						String rawName = m.has("name") ? m.get("name").getAsString() : "";
+						String id = rawName.startsWith("models/") ? rawName.substring("models/".length()) : rawName;
+						String lo = id.toLowerCase(Locale.ROOT);
+						if (!lo.startsWith("gemini-")) continue;
+						// Отсекаем TTS, генерацию картинок, эмбеддинги, лайв-сессии и узкоспециализированные модели
+						if (lo.contains("tts") || lo.contains("image") || lo.contains("embedding") || lo.contains("aqa")
+								|| lo.contains("robotics") || lo.contains("computer-use") || lo.contains("live")
+								|| lo.contains("native-audio") || lo.contains("audio-dialog") || lo.contains("deep-research")
+								|| lo.contains("customtools") || lo.contains("thinking") || lo.contains("learnlm")
+								|| lo.contains("gemma")) continue;
+						boolean supportsGen = false;
+						if (m.has("supportedGenerationMethods") && m.get("supportedGenerationMethods").isJsonArray()) {
+							for (var gm : m.getAsJsonArray("supportedGenerationMethods")) {
+								if ("generateContent".equals(gm.getAsString())) { supportsGen = true; break; }
+							}
+						}
+						if (!supportsGen) continue;
+						int score = 0;
+						if (lo.contains("flash")) score += 1000;
+						else if (lo.contains("pro")) score += 500;
+						if (lo.equals("gemini-flash-latest")) score += 295;
+						else if (lo.equals("gemini-flash-lite-latest")) score += 270;
+						Matcher mat = GEMINI_VER.matcher(lo);
+						if (mat.find()) {
+							int maj = Integer.parseInt(mat.group(1));
+							int min = mat.group(2) != null ? Integer.parseInt(mat.group(2)) : 0;
+							score += maj * 100 + min * 10;
+						}
+						if (lo.contains("lite")) score -= 35;
+						if (lo.contains("preview") || lo.contains("exp")) score -= 12;
+						if (lo.matches(".*-\\d{3,4}$")) score -= 45; // стабильные алиасы лучше дат-снапшотов
+						cands.add(new Cand(id, score));
+					}
+					cands.sort(Comparator.comparingInt(Cand::score).reversed());
+					for (Cand c : cands) {
+						out.add(c.id());
+						if (out.size() >= 10) break;
+					}
+				}
+			}
+		} catch (Throwable t) {
+			VadimNaTrone.LOG.warn("[judge] Не удалось получить список моделей Gemini: {}", t.toString());
+		}
+		// Запасные актуальные алиасы на случай, если /models не ответил
+		out.add("gemini-3-flash-preview");
+		out.add("gemini-3.1-flash-lite-preview");
+		out.add("gemini-flash-latest");
+		out.add("gemini-2.5-flash-lite");
+		out.add("gemini-3.8-flash");
+		out.add("gemini-3.5-flash-lite");
+		return new ArrayList<>(out);
+	}
+
+	private static HttpResponse<String> postGeminiModel(HttpClient http, String model, String jsonBody, Duration timeout) throws Exception {
+		String url = "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent?key=" + apiKey;
+		HttpRequest req = HttpRequest.newBuilder(URI.create(url))
+				.timeout(timeout)
+				.header("Content-Type", "application/json")
+				.POST(HttpRequest.BodyPublishers.ofString(jsonBody))
+				.build();
+		return http.send(req, HttpResponse.BodyHandlers.ofString());
+	}
+
+	private static boolean isRetryableModelStatus(int code) {
+		return code == 404 || code == 429 || code == 400 || code == 503;
+	}
+
+	/** Отправляет generateContent в Gemini с быстрым кэшем и автоперебором актуальных моделей при 404/429. */
+	private static String sendGeminiWithFallback(HttpClient http, String jsonBody, Duration timeout) throws Exception {
+		if (!modelOverride.isEmpty()) {
+			HttpResponse<String> resp = postGeminiModel(http, modelOverride, jsonBody, timeout);
+			if (resp.statusCode() == 200) return resp.body();
+			throw new RuntimeException("HTTP " + resp.statusCode() + " (" + modelOverride + "): " + shortErr(resp.body()));
+		}
+
+		String cached = discoveredGeminiModel;
+		if (!cached.isEmpty()) {
+			HttpResponse<String> resp = postGeminiModel(http, cached, jsonBody, timeout);
+			if (resp.statusCode() == 200) return resp.body();
+			String err = "HTTP " + resp.statusCode() + " (" + cached + "): " + shortErr(resp.body());
+			VadimNaTrone.LOG.warn("[judge] Кэшированная модель Gemini {} не сработала: {}", cached, err);
+			if (!isRetryableModelStatus(resp.statusCode())) throw new RuntimeException(err);
+			discoveredGeminiModel = "";
+		}
+
+		List<String> cands = discoverGeminiCandidates(http);
+		String lastErr = "Нет доступных моделей Gemini";
+		int tried = 0;
+		for (String model : cands) {
+			if (model.equals(cached)) continue;
+			if (tried >= 8) break;
+			tried++;
+			HttpResponse<String> resp = postGeminiModel(http, model, jsonBody, timeout);
+			if (resp.statusCode() == 200) {
+				discoveredGeminiModel = model;
+				VadimNaTrone.LOG.info("[judge] Gemini модель {} ответила успешно (200 OK)", model);
+				return resp.body();
+			}
+			lastErr = "HTTP " + resp.statusCode() + " (" + model + "): " + shortErr(resp.body());
+			VadimNaTrone.LOG.warn("[judge] Модель Gemini {} не сработала: {}", model, lastErr);
+			if (isRetryableModelStatus(resp.statusCode())) continue;
+			break;
+		}
+		throw new RuntimeException(lastErr);
 	}
 
 	/** Быстрый тест ключа и соединения прямо в Хабе (/vadimjudge test). */
@@ -172,17 +344,11 @@ public final class Room6Judge {
 			try {
 				String prov = providerName();
 				HttpClient http = buildClient();
+				String usedModel = prov.toUpperCase();
 				if (prov.equals("gemini")) {
-					String model = modelOverride.isEmpty() ? "gemini-2.5-flash" : modelOverride;
-					String url = "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent?key=" + apiKey;
 					String body = "{\"contents\":[{\"parts\":[{\"text\":\"Ответь одним словом: ГОТОВ\"}]}]}";
-					HttpRequest req = HttpRequest.newBuilder(URI.create(url))
-							.timeout(Duration.ofSeconds(10))
-							.header("Content-Type", "application/json")
-							.POST(HttpRequest.BodyPublishers.ofString(body))
-							.build();
-					HttpResponse<String> r = http.send(req, HttpResponse.BodyHandlers.ofString());
-					if (r.statusCode() != 200) throw new RuntimeException("HTTP " + r.statusCode() + ": " + shortErr(r.body()));
+					sendGeminiWithFallback(http, body, Duration.ofSeconds(12));
+					usedModel = "GEMINI · " + (modelOverride.isEmpty() ? discoveredGeminiModel : modelOverride);
 				} else {
 					String url = !customUrl.isEmpty() ? customUrl
 							: prov.equals("groq") ? "https://api.groq.com/openai/v1/chat/completions"
@@ -199,16 +365,17 @@ public final class Room6Judge {
 					msgs.add(m);
 					root.add("messages", msgs);
 					HttpRequest req = HttpRequest.newBuilder(URI.create(url))
-							.timeout(Duration.ofSeconds(10))
+							.timeout(Duration.ofSeconds(12))
 							.header("Authorization", "Bearer " + apiKey)
 							.header("Content-Type", "application/json")
 							.POST(HttpRequest.BodyPublishers.ofString(root.toString()))
 							.build();
 					HttpResponse<String> r = http.send(req, HttpResponse.BodyHandlers.ofString());
 					if (r.statusCode() != 200) throw new RuntimeException("HTTP " + r.statusCode() + ": " + shortErr(r.body()));
+					usedModel = prov.toUpperCase() + " · " + model;
 				}
 				long ms = System.currentTimeMillis() - t0;
-				onResult.accept("ИИ-судья (" + prov.toUpperCase() + ") работает! Ответ за " + ms + " мс"
+				onResult.accept("ИИ-судья (" + usedModel + ") работает! Ответ за " + ms + " мс"
 						+ (proxySpec.isEmpty() ? "" : " (прокси " + proxySpec + ")"));
 			} catch (Throwable t) {
 				onResult.accept("Ошибка ИИ-судьи (" + providerName() + "): " + t.getMessage());
@@ -370,11 +537,9 @@ public final class Room6Judge {
 		return j.has("text") ? j.get("text").getAsString().trim() : "";
 	}
 
-	/** Google Gemini: шлём все WAV-клипы игроков напрямую в gemini-2.5-flash (нативно слушает голос!). */
+	/** Google Gemini: шлём все WAV-клипы игроков напрямую в актуальную модель Gemini Flash (нативно слушает голос!). */
 	private static String callGemini(String vadimVerse, List<PlayerClip> clips) throws Exception {
 		HttpClient http = buildClient();
-		String model = modelOverride.isEmpty() ? "gemini-2.5-flash" : modelOverride;
-		String url = "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent?key=" + apiKey;
 
 		JsonArray parts = new JsonArray();
 		JsonObject p0 = new JsonObject();
@@ -410,21 +575,45 @@ public final class Room6Judge {
 		genCfg.addProperty("responseMimeType", "application/json");
 		genCfg.addProperty("temperature", 0.35);
 
+		JsonArray safety = new JsonArray();
+		for (String cat : new String[] {
+				"HARM_CATEGORY_HARASSMENT", "HARM_CATEGORY_HATE_SPEECH",
+				"HARM_CATEGORY_SEXUALLY_EXPLICIT", "HARM_CATEGORY_DANGEROUS_CONTENT" }) {
+			JsonObject s = new JsonObject();
+			s.addProperty("category", cat);
+			s.addProperty("threshold", "BLOCK_NONE");
+			safety.add(s);
+		}
+
 		JsonObject root = new JsonObject();
 		root.add("contents", contents);
 		root.add("generationConfig", genCfg);
+		root.add("safetySettings", safety);
 
-		HttpRequest req = HttpRequest.newBuilder(URI.create(url))
-				.timeout(Duration.ofSeconds(14))
-				.header("Content-Type", "application/json")
-				.POST(HttpRequest.BodyPublishers.ofString(root.toString()))
-				.build();
-		HttpResponse<String> resp = http.send(req, HttpResponse.BodyHandlers.ofString());
-		if (resp.statusCode() != 200) throw new RuntimeException("Gemini HTTP " + resp.statusCode() + ": " + shortErr(resp.body()));
-		JsonObject j = JsonParser.parseString(resp.body()).getAsJsonObject();
-		return j.getAsJsonArray("candidates").get(0).getAsJsonObject()
-				.getAsJsonObject("content").getAsJsonArray("parts").get(0).getAsJsonObject()
-				.get("text").getAsString();
+		String body = sendGeminiWithFallback(http, root.toString(), Duration.ofSeconds(22));
+		return extractGeminiText(JsonParser.parseString(body).getAsJsonObject());
+	}
+
+	/** Безопасно вытаскивает текст из ответа Gemini (пропуская thought-блоки thinking-моделей). */
+	private static String extractGeminiText(JsonObject j) {
+		if (!j.has("candidates") || !j.get("candidates").isJsonArray() || j.getAsJsonArray("candidates").isEmpty()) {
+			String fb = j.has("promptFeedback") ? j.get("promptFeedback").toString() : "пустой ответ";
+			throw new RuntimeException("Gemini не вернул вердикт: " + shortErr(fb));
+		}
+		JsonObject cand = j.getAsJsonArray("candidates").get(0).getAsJsonObject();
+		if (!cand.has("content") || !cand.getAsJsonObject("content").has("parts")) {
+			String reason = cand.has("finishReason") ? cand.get("finishReason").getAsString() : "unknown";
+			throw new RuntimeException("Gemini отклонил ответ (finishReason=" + reason + ")");
+		}
+		StringBuilder sb = new StringBuilder();
+		for (var el : cand.getAsJsonObject("content").getAsJsonArray("parts")) {
+			if (!el.isJsonObject()) continue;
+			JsonObject p = el.getAsJsonObject();
+			if (p.has("thought") && p.get("thought").isJsonPrimitive() && p.get("thought").getAsBoolean()) continue;
+			if (p.has("text") && !p.get("text").isJsonNull()) sb.append(p.get("text").getAsString());
+		}
+		if (sb.isEmpty()) throw new RuntimeException("Gemini вернул пустой текст");
+		return sb.toString();
 	}
 
 	/** Любой OpenAI-совместимый шлюз (OpenRouter / ProxyAPI и т.д.). */
@@ -493,5 +682,5 @@ public final class Room6Judge {
 	}
 
 	private static int clamp10(int v) { return Math.max(0, Math.min(10, v)); }
-	private static String shortErr(String s) { return s == null ? "" : (s.length() > 120 ? s.substring(0, 120) : s); }
+	private static String shortErr(String s) { return s == null ? "" : (s.length() > 220 ? s.substring(0, 220) : s); }
 }

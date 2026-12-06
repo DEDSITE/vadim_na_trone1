@@ -229,6 +229,11 @@ public final class Room6BattleClient {
 						c.getSource().sendFeedback(Component.literal("[ИИ-судья] URL обновлён.").withStyle(ChatFormatting.AQUA));
 						return 1;
 					})))
+					.then(ClientCommandManager.literal("model").then(ClientCommandManager.argument("name", StringArgumentType.greedyString()).executes(c -> {
+						Room6Judge.setModel(StringArgumentType.getString(c, "name"));
+						c.getSource().sendFeedback(Component.literal("[ИИ-судья] Модель: " + Room6Judge.activeModelHint()).withStyle(ChatFormatting.AQUA));
+						return 1;
+					})))
 					.then(ClientCommandManager.literal("mic")
 							.executes(c -> { openMicScreen(); return 1; })
 							.then(ClientCommandManager.argument("num", IntegerArgumentType.integer(0, 64)).executes(c -> {

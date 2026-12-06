@@ -555,7 +555,7 @@ public final class Room6Battle {
 					recalcTeamAcc();
 					subPhase = SUB_JUDGING;
 					subTick = 0;
-					subDuration = 260;
+					subDuration = 510; // до 25.5 сек при живом ИИ-судье (Gemini/Groq), ~2 сек в офлайн-режиме Vosk
 					relaySent = false;
 					judgeWaitTicks = 0;
 					Room6.setBossAndCrowd(VadimBossEntity.POSE_IDLE, CrowdMemberEntity.MOOD_GROOVE);
@@ -570,10 +570,10 @@ public final class Room6Battle {
 				if (!relaySent && (allArrived || judgeWaitTicks >= 36)) {
 					relaySent = true;
 					if (!dispatchToNextJudge(l)) {
-						judgeWaitTicks = 225;
+						judgeWaitTicks = 485;
 					}
 				}
-				if (relaySent && judgeWaitTicks >= 255) {
+				if (relaySent && judgeWaitTicks >= 505) {
 					if (!dispatchToNextJudge(l)) finishLocalJudge(l);
 					else judgeWaitTicks = 40;
 				}
