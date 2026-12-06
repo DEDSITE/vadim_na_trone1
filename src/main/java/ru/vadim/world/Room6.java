@@ -65,9 +65,10 @@ public final class Room6 {
 	public static final int PHASE_MORAL = 5;
 	public static final int PHASE_CREDITS = 6;
 
-	public static final int PRESS_DURATION = 150;   // 7.5 сек сжатия стен
-	public static final int MORAL_DURATION = 115;   // 5.75 сек «НЕЛЬЗЯ ПРЕДАВАТЬ ДРУЗЕЙ»
-	public static final int CREDITS_DURATION = 840; // 42 сек атмосферные титры
+	public static final int PRESS_DURATION = 150;    // 7.5 сек сжатия стен
+	public static final int MORAL_DURATION = 120;    // 6.0 сек «НЕЛЬЗЯ ПРЕДАВАТЬ ДРУЗЕЙ»
+	public static final int CREDITS_DURATION = 1160; // 58 сек: 35мм киноплёнка (~51.8с скролл + ~6.2с финальный кадр)
+	public static final int BETRAYED_LEN = 90;       // 4.5 сек экран «ВАС ПРЕДАЛИ» (стиль ножа Комнаты 4)
 
 	static final String TAG = "vadim_r6";
 	private static final String DOOR_BTN = "vadim_r6_door";
@@ -348,7 +349,7 @@ public final class Room6 {
 	public static void debugBetrayed(ServerLevel l, ServerPlayer p) {
 		if (!in(p)) enter(l, p);
 		traitorName = "Предатель";
-		betrayedTimers.put(p.getUUID(), 85);
+		betrayedTimers.put(p.getUUID(), BETRAYED_LEN);
 		soundOne(p, SoundEvents.PLAYER_ATTACK_CRIT, 0.7f);
 		soundOne(p, SoundEvents.WITHER_HURT, 0.65f);
 		syncPlayer(l, p);
@@ -663,7 +664,7 @@ public final class Room6 {
 		victim.setHealth(victim.getMaxHealth());
 		victim.setGameMode(GameType.SPECTATOR);
 		victim.teleportTo(l, victim.getX(), victim.getY() + 0.55, victim.getZ(), Set.of(), victim.getYRot(), victim.getXRot(), false);
-		betrayedTimers.put(victim.getUUID(), 85); // 4.25 сек экран «ВАС ПРЕДАЛИ»
+		betrayedTimers.put(victim.getUUID(), BETRAYED_LEN); // 4.5 сек экран «ВАС ПРЕДАЛИ» в стиле ножа Комнаты 4
 
 		attacker.displayClientMessage(Component.literal("Ты перерезал " + vName + "...").withStyle(ChatFormatting.DARK_RED, ChatFormatting.BOLD), true);
 		updateFinalDoor(l);
@@ -846,9 +847,9 @@ public final class Room6 {
 	private static String buildStats(ServerLevel l) {
 		String tr = traitorName.isEmpty() ? "—" : traitorName;
 		String vic = victims.isEmpty() ? "—" : String.join(", ", victims);
-		String team = participants.isEmpty() ? "Герои бара «Трон»" : String.join(" · ", participants);
+		String team = participants.isEmpty() ? "Братва из бара «Трон»" : String.join("  ·  ", participants);
 		int day = Room5.currentDay(l.getServer());
-		return tr + "\n" + vic + "\n" + team + "\nДень " + day + "/" + Room5.MAX_DAYS;
+		return tr + "\n" + vic + "\n" + team + "\nДень " + day + " / " + Room5.MAX_DAYS;
 	}
 
 	private static void syncAll(ServerLevel l) {
