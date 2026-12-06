@@ -23,7 +23,8 @@ public final class HubCommands {
 	private HubCommands() {}
 
 	public static void register() {
-		CommandRegistrationCallback.EVENT.register((d, reg, env) -> d.register(Commands.literal("vadim")
+		CommandRegistrationCallback.EVENT.register((d, reg, env) -> {
+			d.register(Commands.literal("vadim")
 				.requires(Commands.hasPermission(Commands.LEVEL_GAMEMASTERS))
 				.then(Commands.literal("rebuild").executes(c -> {
 					Hub.rebuild(c.getSource().getServer());
@@ -360,8 +361,8 @@ public final class HubCommands {
 				}).then(Commands.literal("rebuild").executes(c -> {
 					var l = Places.rooms(c.getSource().getServer());
 					Room6Arena.build(l);
-					Room6.setup(l);
-					c.getSource().sendSuccess(() -> Component.literal("Комната 6 «Клуб ТРОН» и Комната-Пресс перестроены заново"), true);
+					Room6.resetAll(l, c.getSource().getPlayer());
+					c.getSource().sendSuccess(() -> Component.literal("Комната 6 «Клуб ТРОН» и Комната-Пресс перестроены и сброшены (микрофоны готовы!)"), true);
 					return 1;
 				})).then(Commands.literal("battle").executes(c -> {
 					Room6.startBattlePreview(Places.rooms(c.getSource().getServer()));
@@ -388,8 +389,8 @@ public final class HubCommands {
 					Room6.debugCredits(Places.rooms(c.getSource().getServer()), p);
 					return 1;
 				})).then(Commands.literal("reset").executes(c -> {
-					Room6.resetAll(Places.rooms(c.getSource().getServer()));
-					c.getSource().sendSuccess(() -> Component.literal("Комната 6 «Клуб ТРОН» полностью сброшена"), true);
+					Room6.resetAll(Places.rooms(c.getSource().getServer()), c.getSource().getPlayer());
+					c.getSource().sendSuccess(() -> Component.literal("Комната 6 «Клуб ТРОН» полностью сброшена — можно снова жать на микрофоны!"), true);
 					return 1;
 				})).then(Commands.literal("info").executes(c -> {
 					c.getSource().sendSuccess(() -> Component.literal(Room6.debug(c.getSource().getServer())), false);
@@ -404,7 +405,31 @@ public final class HubCommands {
 				.then(Commands.literal("car").then(Commands.argument("kind", StringArgumentType.word())
 						.executes(c -> car(c.getSource().getLevel(), StringArgumentType.getString(c, "kind"), true))
 						.then(Commands.argument("east", BoolArgumentType.bool())
-								.executes(c -> car(c.getSource().getLevel(), StringArgumentType.getString(c, "kind"), BoolArgumentType.getBool(c, "east"))))))));
+								.executes(c -> car(c.getSource().getLevel(), StringArgumentType.getString(c, "kind"), BoolArgumentType.getBool(c, "east")))))));
+			// Короткая команда /reset — сбрасывает текущую комнату (или Комнату 6 для повторного прохождения босс-файта!)
+			d.register(Commands.literal("reset")
+					.requires(Commands.hasPermission(Commands.LEVEL_GAMEMASTERS))
+					.executes(c -> {
+						var srv = c.getSource().getServer();
+						var rooms = Places.rooms(srv);
+						var p = c.getSource().getPlayer();
+						if (p != null && (Room5.in(p) || Room5Mine.in(p))) {
+							Room5.resetAll(rooms);
+							c.getSource().sendSuccess(() -> Component.literal("Комната 5 «Казино Вадима» сброшена"), true);
+							return 1;
+						}
+						if (p != null && Room4Power.in(p)) {
+							Room4.resetSectors(srv);
+							Room4Power.resetAll(rooms);
+							Room4Final.resetAll(rooms);
+							c.getSource().sendSuccess(() -> Component.literal("Комната 4 «Бэкрумс» полностью сброшена"), true);
+							return 1;
+						}
+						Room6.resetAll(rooms, p);
+						c.getSource().sendSuccess(() -> Component.literal("Комната 6 «Клуб ТРОН» полностью сброшена — можно снова жать на микрофоны!"), true);
+						return 1;
+					}));
+		});
 	}
 
 	private static int car(ServerLevel l, String kind, boolean east) {

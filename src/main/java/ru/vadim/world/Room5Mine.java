@@ -68,7 +68,7 @@ public final class Room5Mine {
 	public static final int FLOOR = 63, SKY = 78, BOTTOM = 59;
 	public static final Vec3 SPAWN = new Vec3(CX + 0.5, FLOOR + 1, Z0 + 4.5);
 
-	public static final int POOP_PER_CHIP = 5; // 5 говна = 1 фишка ($50), чтобы не фармить слишком быстро!
+	public static final int POOP_PER_CHIP = 3; // 3 говна = 1 фишка ($50)
 
 	private static final String TAG = "vadim_r5_quarry";
 	private static final String RETURN_BTN = "vadim_r5_mine_return";

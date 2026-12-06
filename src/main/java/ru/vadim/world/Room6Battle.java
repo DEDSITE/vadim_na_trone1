@@ -66,8 +66,8 @@ public final class Room6Battle {
 	public static final int GRADE_GOOD = 3;   // ХОЛОДНО
 	public static final int GRADE_COLD = 4;   // COLD!
 
-	public static final int MAX_ROUNDS = 3;
-	public static final int WIN_POINTS = 2;
+	public static final int MAX_ROUNDS = 5;
+	public static final int WIN_POINTS = 3; // Best of 5 (до 3 побед, до 5 раундов!)
 	public static final int BEATS_PER_LINE = 4;
 	public static final int COUNTIN_BEATS = 8;
 	public static final int VADIM_START_BEAT = COUNTIN_BEATS; // 8
@@ -75,10 +75,14 @@ public final class Room6Battle {
 	public static final int PLAYERS_START_BEAT = VADIM_START_BEAT + VADIM_LINES * BEATS_PER_LINE; // 24
 	public static final double RECOGNITION_GRACE_SEC = 1.25;
 
+	/** Строгость локального судьи выставлена на максимум (Босс Тир 5, как Warden/Dragon в FreestyleBattle). */
+	public static final double BOSS_WIN_THRESHOLD = 0.72;
+	public static final double BOSS_MIN_PLAYER_FLOOR = 0.45;
+
 	public static final int VERDICT_TICKS = 140; // 7.0 сек показ вердикта
 	public static final int DEFEAT_TICKS = 150;  // 7.5 сек экран поражения
 
-	/** Куплеты Вадима: ровно 4 доли через «~» — 3 текстовые клетки слева + 4-я доля на рифмовой плашке! */
+	/** 5 уникальных куплетов Вадима (по одному на каждый раунд): ровно 4 доли через «~» — 3 текстовые клетки + 4-я доля рифма! */
 	private static final String[][] VADIM_VERSES = {
 			{
 					"Вы пришли~в мой клуб~тут Вадим на~ТРОНЕ",
@@ -97,6 +101,18 @@ public final class Room6Battle {
 					"Вы кто~вообще такие~кто вас сюда~ЗВАЛ",
 					"Платиновый~диск все три~копии~МАМЕ",
 					"А вас я~закопаю~прямо в этой~ЯМЕ"
+			},
+			{
+					"В Бэкрумсе~ныли и~искали~СВЕТ",
+					"Несёте~в микрофон~какой-то~БРЕД",
+					"За три~говна копали~в шахте~ДОЛГ",
+					"Молчи~щенок, тут я~матёрый~ВОЛК"
+			},
+			{
+					"Я пережил~Говномесов~и весь~АД",
+					"Ваш рэп~такой тупой — я~даже~РАД",
+					"Пятый~раунд, братва —~вам тут~КОНЕЦ",
+					"Вадим~на троне — ваш~родной~ОТЕЦ"
 			}
 	};
 
@@ -155,6 +171,7 @@ public final class Room6Battle {
 		int totalChunks = 1;
 		float speechRatio = 0f;
 		float rhythmScore = 0f;
+		String transcript = "";
 		final Map<Integer, byte[]> chunks = new HashMap<>();
 		boolean complete() { return chunks.size() >= totalChunks; }
 		byte[] join() {
@@ -166,6 +183,11 @@ public final class Room6Battle {
 			return out.toByteArray();
 		}
 	}
+
+	private static final Set<String> FILLER_WORDS = Set.of(
+			"а", "о", "у", "э", "и", "я", "в", "с", "к", "не", "на", "ну", "да", "но", "то", "же",
+			"бы", "по", "за", "из", "от", "до", "мы", "вы", "ты", "он", "ээ", "аа", "мм", "ой", "эй", "ха"
+	);
 
 	private Room6Battle() {}
 
@@ -294,6 +316,9 @@ public final class Room6Battle {
 				clip.totalChunks = Math.max(1, payload.totalChunks());
 				clip.speechRatio = payload.speechRatio();
 				clip.rhythmScore = payload.rhythmScore();
+				if (payload.transcript() != null && !payload.transcript().isEmpty()) {
+					clip.transcript = payload.transcript();
+				}
 				clip.chunks.put(payload.chunkIdx(), payload.data());
 			});
 		});
@@ -339,11 +364,61 @@ public final class Room6Battle {
 		startNextRound(l);
 	}
 
+	public static void resetState() {
+		subPhase = SUB_NONE;
+		roundNum = 0;
+		teamPts = 0;
+		vadimPts = 0;
+		subTick = 0;
+		subDuration = 0;
+		turnIndex = 0;
+		roundStartNano = 0L;
+		lastAnnouncedCount = -1;
+		lastVadimLine = -1;
+		lastTurnIndex = -1;
+		verdictWinner = 0;
+		verdictMvp = "";
+		verdictWorst = "";
+		verdictComment = "";
+		teamAcc = 0.33f;
+		relaySent = false;
+		judgeWaitTicks = 0;
+		rosterIds.clear();
+		rosterNames.clear();
+		turnRhymes.clear();
+		grades = new int[0][0];
+		uploads.clear();
+		triedJudges.clear();
+		failCounts.clear();
+		usedWords.clear();
+		usedBeats.clear();
+		judgeClients.clear();
+		vadimBubble = null;
+	}
+
 	public static void stop(ServerLevel l) {
 		subPhase = SUB_NONE;
+		roundNum = 0;
+		teamPts = 0;
+		vadimPts = 0;
 		subTick = 0;
+		subDuration = 0;
+		turnIndex = 0;
 		roundStartNano = 0L;
 		verdictWinner = 0;
+		verdictMvp = "";
+		verdictWorst = "";
+		verdictComment = "";
+		teamAcc = 0.33f;
+		relaySent = false;
+		judgeWaitTicks = 0;
+		rosterIds.clear();
+		rosterNames.clear();
+		turnRhymes.clear();
+		grades = new int[0][0];
+		uploads.clear();
+		triedJudges.clear();
+		failCounts.clear();
 		clearBubble();
 		if (l != null) syncAll(l);
 	}
@@ -492,7 +567,7 @@ public final class Room6Battle {
 				judgeWaitTicks++;
 				boolean allArrived = uploads.size() >= rosterNames.size()
 						&& uploads.values().stream().allMatch(UploadClip::complete);
-				if (!relaySent && (allArrived || judgeWaitTicks >= 24)) {
+				if (!relaySent && (allArrived || judgeWaitTicks >= 36)) {
 					relaySent = true;
 					if (!dispatchToNextJudge(l)) {
 						judgeWaitTicks = 225;
@@ -542,8 +617,8 @@ public final class Room6Battle {
 	private static double gradeWeight(int g) {
 		return switch (g) {
 			case GRADE_COLD -> 1.0;
-			case GRADE_GOOD -> 0.84;
-			case GRADE_OK -> 0.62;
+			case GRADE_GOOD -> 0.80;
+			case GRADE_OK -> 0.50;
 			default -> 0.0;
 		};
 	}
@@ -591,6 +666,7 @@ public final class Room6Battle {
 			byte[] data = clip != null ? clip.join() : new byte[0];
 			float speech = clip != null ? clip.speechRatio : 0f;
 			float rhythm = clip != null ? clip.rhythmScore : 0f;
+			String tr = (clip != null && clip.transcript != null && !clip.transcript.equals("__NO_VOSK__")) ? clip.transcript : "";
 			int chunkSize = 16384;
 			int totalChunks = Math.max(1, (data.length + chunkSize - 1) / chunkSize);
 			for (int c = 0; c < totalChunks; c++) {
@@ -599,18 +675,30 @@ public final class Room6Battle {
 				byte[] slice = new byte[len];
 				if (len > 0) System.arraycopy(data, off, slice, 0, len);
 				ServerPlayNetworking.send(judge, new HubPayloads.Room6JudgeRelay(
-						roundNum, i, totalPlayers, name, rhymes, vadimVerse, speech, rhythm, c, totalChunks, slice));
+						roundNum, i, totalPlayers, name, rhymes, vadimVerse, speech, rhythm, c == 0 ? tr : "", c, totalChunks, slice));
 			}
 		}
 		return true;
 	}
 
+	private static String normWord(String s) {
+		return s == null ? "" : s.trim().toLowerCase(java.util.Locale.ROOT).replace('ё', 'е').replaceAll("[^а-яa-z]", "");
+	}
+
+	/**
+	 * Строгий локальный судья (максимальная сложность Босс Тир 5 + анти-халтура по свободной расшифровке Vosk):
+	 * - Требует >= 72% командного качества И минимум >= 45% у каждого участника (один халтурщик топит раунд!).
+	 * - Проверяет, что игрок реально зачитывал русские строки (уникальные слова до рифмы в >= 2–3 строках),
+	 *   а не просто молчал/мычал и вкидывал последнее слово в конце.
+	 */
 	private static void finishLocalJudge(ServerLevel l) {
 		recalcTeamAcc();
 		String bestName = rosterNames.isEmpty() ? "MC" : rosterNames.get(0);
 		String worstName = bestName;
-		double bestVal = -1, worstVal = 999;
+		double bestEff = -1.0, worstEff = 999.0;
 		int worstIdx = 0;
+		String worstReason = "";
+		double effSum = 0.0;
 		StringBuilder statsLine = new StringBuilder();
 
 		for (int i = 0; i < rosterNames.size(); i++) {
@@ -622,28 +710,81 @@ public final class Room6Battle {
 				if (g >= GRADE_OK) hits++;
 				lineSum += gradeWeight(g);
 			}
-			double voskScore = (lineSum / 4.0) * 100.0;
+			double lineAcc = lineSum / 4.0;
 			UploadClip c = uploads.get(i);
 			float sp = c != null ? c.speechRatio : 0f;
 			float rh = c != null ? c.rhythmScore : 0f;
-			double total = voskScore * 0.80 + (Math.min(100.0, sp * 110.0) * 0.5 + rh * 0.5) * 0.20;
+			String tr = c != null && c.transcript != null ? c.transcript : "";
+			boolean hasVoskTr = c != null && !tr.equals("__NO_VOSK__");
+
+			// Считаем реальные уникальные слова до целевых рифм в 4 строках свободной расшифровки Vosk!
+			Set<String> targetNorm = new HashSet<>();
+			if (i < turnRhymes.size()) {
+				for (String tw : turnRhymes.get(i)) targetNorm.add(normWord(tw));
+			}
+			Set<String> uniqueLead = new HashSet<>();
+			int leadLines = 0;
+			if (hasVoskTr && !tr.isEmpty()) {
+				String[] parts = tr.split("/");
+				for (String part : parts) {
+					int lineWords = 0;
+					for (String raw : part.trim().split("\\s+")) {
+						String nw = normWord(raw);
+						if (nw.length() < 2 || FILLER_WORDS.contains(nw) || targetNorm.contains(nw)) continue;
+						lineWords++;
+						if (nw.length() >= 3) uniqueLead.add(nw);
+					}
+					if (lineWords >= 2) leadLines++;
+				}
+			}
+
+			double mult = 1.0;
+			String reason = "";
+			if (c != null && sp < 0.20f) {
+				mult = 0.30;
+				reason = "почти молчал в микрофон";
+			} else if (hasVoskTr && (uniqueLead.size() < 4 || leadLines < 2)) {
+				mult = 0.45;
+				reason = "кидал только последние слова / нёс невнятную хуйню без строк";
+			} else if (hasVoskTr && (uniqueLead.size() < 7 || leadLines < 3)) {
+				mult = 0.72;
+				reason = "слабые пустые строки, не дотянул до уровня босса";
+			} else if (c != null && rh < 32f) {
+				mult = 0.85;
+				reason = "сбился с бита — флоу рассыпался";
+			}
+
+			double eff = lineAcc * mult;
+			effSum += eff;
+			VadimNaTrone.LOG.info("[room6-judge] R{} {}: hits={}/4 lineAcc={}%, speech={}%, rhythm={}%, uniqWords={}, leadLines={}/4, mult={}, eff={}%, tr=«{}»",
+					roundNum, nm, hits, Math.round(lineAcc * 100), Math.round(sp * 100), Math.round(rh),
+					uniqueLead.size(), leadLines, mult, Math.round(eff * 100), tr);
+
 			if (!statsLine.isEmpty()) statsLine.append(" · ");
-			statsLine.append(nm).append(" (").append(hits).append("/4)");
-			if (total > bestVal) { bestVal = total; bestName = nm; }
-			if (total < worstVal) { worstVal = total; worstName = nm; worstIdx = i; }
+			statsLine.append(nm).append(" (").append(hits).append("/4, ").append(Math.round(eff * 100)).append("%)");
+			if (eff > bestEff) { bestEff = eff; bestName = nm; }
+			if (eff < worstEff) { worstEff = eff; worstName = nm; worstIdx = i; worstReason = reason; }
 		}
 
-		boolean teamWon = teamAcc >= 0.45f;
+		double teamEff = rosterNames.isEmpty() ? 0.0 : (effSum / rosterNames.size());
+		teamAcc = (float) Math.max(0.0, Math.min(1.0, teamEff));
+		boolean teamWon = teamEff >= BOSS_WIN_THRESHOLD && worstEff >= BOSS_MIN_PLAYER_FLOOR;
+
 		List<String> missed = new ArrayList<>();
 		if (worstIdx < grades.length && worstIdx < turnRhymes.size()) {
 			for (int li = 0; li < 4; li++) {
 				if (grades[worstIdx][li] <= GRADE_MISS) missed.add(turnRhymes.get(worstIdx)[li]);
 			}
 		}
-		String roast = missed.isEmpty()
-				? "едва дотянул рифмы, Вадим перекричал зал (" + statsLine + ")"
-				: "мимо рифм «" + String.join("», «", missed.subList(0, Math.min(2, missed.size()))) + "» (" + statsLine + ")";
-		String comment = teamWon ? "Разнесли сцену! " + statsLine : roast;
+		String roast;
+		if (!worstReason.isEmpty()) {
+			roast = worstReason + " (" + statsLine + ")";
+		} else if (!missed.isEmpty()) {
+			roast = "мимо рифм «" + String.join("», «", missed.subList(0, Math.min(2, missed.size()))) + "» (" + statsLine + ")";
+		} else {
+			roast = "не дожал до порога Босса 72% (" + statsLine + ")";
+		}
+		String comment = teamWon ? "Разнесли сцену на Тире 5! " + statsLine : roast;
 		applyVerdict(l, teamWon, bestName, worstName, comment, roast);
 	}
 

@@ -901,7 +901,7 @@ public final class Room5 {
 				Component.literal("КАТОРЖНЫЕ РАБОТЫ\n").withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD)
 						.append(Component.literal("ПКМ: копать говно (" + Room5Mine.POOP_PER_CHIP + " говна = 1 фишка)").withStyle(ChatFormatting.YELLOW)));
 
-		// Отдельная структура «Приёмка говна» (юго-восток ресепшена: сдача 5 говна = 1 фишка $50!)
+		// Отдельная структура «Приёмка говна» (юго-восток ресепшена: сдача 3 говна = 1 фишка $50!)
 		spawnItemIcon(l, new ItemStack(ru.vadim.block.Room3Blocks.GOVNO_ITEM), CX + 4.5, FLOOR + 3.50, CZ + 2.5, 0.85f);
 		spawnButton(l, POOP_BTN, CX + 4.5, FLOOR + 2.0, CZ + 2.5, 1.9f, 2.3f);
 		spawnLabel(l, CX + 4.5, FLOOR + 4.35, CZ + 2.5,

@@ -36,7 +36,11 @@ public final class Room6Mic {
 	private static final int CHUNK_BYTES = 16384;
 	private static final int MAX_SAMPLES = RATE * 16;
 	private static final double LATENCY_SEC = 0.08; // компенсация стандартной буферной задержки mic+выход
-	private static final double WINDOW_BEATS = 1.75; // широкое честное окно вокруг 4-й доли
+	private static final double WINDOW_BEATS = 0.72; // строгий Тир-5 Босс (как в FreestyleBattle: попадать чётко на 4-ю долю!)
+	private static final float MIN_FINAL_CONF = 0.52f;
+	private static final float MIN_PARTIAL_CONF = 0.65f;
+	private static final float MIN_LEAD_FILL_REJECT = 0.14f; // <14% речи на долях 1–3 = промолчал и бросил только ласт слово → МИМО!
+	private static final float MIN_LEAD_FILL_CAP = 0.28f;    // <28% речи на долях 1–3 = capByVoice (максимум ПРОХЛАДНО)
 
 	private static final int[] INDEX_TABLE = {-1,-1,-1,-1,2,4,6,8,-1,-1,-1,-1,2,4,6,8};
 	private static final int[] STEP_TABLE = {
@@ -65,6 +69,9 @@ public final class Room6Mic {
 	private static final int[] lineGrades = new int[4];
 	private static final int[] lineVoiced = new int[4];
 	private static final int[] lineFrames = new int[4];
+	private static final int[] lineLeadVoiced = new int[4];
+	private static final int[] lineLeadFrames = new int[4];
+	private static volatile String lastTranscript = "";
 	private static volatile boolean audioSent = false;
 
 	private static final ByteArrayOutputStream pcmBuf = new ByteArrayOutputStream();
@@ -150,6 +157,8 @@ public final class Room6Mic {
 		Arrays.fill(lineGrades, Room6Battle.GRADE_NONE);
 		Arrays.fill(lineVoiced, 0);
 		Arrays.fill(lineFrames, 0);
+		Arrays.fill(lineLeadVoiced, 0);
+		Arrays.fill(lineLeadFrames, 0);
 		synchronized (pcmBuf) { pcmBuf.reset(); }
 		voicedFrames = 0;
 		totalFrames = 0;
@@ -158,6 +167,7 @@ public final class Room6Mic {
 		liveLevel = 0f;
 		lastError = "";
 		lastHeardWord = "";
+		lastTranscript = "";
 		audioSent = false;
 
 		active = true;
@@ -167,17 +177,17 @@ public final class Room6Mic {
 		recThread.start();
 	}
 
-	/** Запасной режим клавишей SPACE на 4-ю долю (если микрофон недоступен или выключен). */
+	/** Запасной режим клавишей SPACE на 4-ю долю — работает ТОЛЬКО если микрофон реально не открылся! */
 	public static void onSpaceTap() {
-		if (!active) return;
+		if (!active || lastError.isEmpty()) return;
 		double b = Room6BeatPlayer.beatPos();
 		if (b < capMyStartBeat - 0.5 || b > capMyEndBeat + 1.0) return;
 		int li = Math.max(0, Math.min(3, (int) Math.floor((b - capMyStartBeat) / 4.0)));
 		double targetBeat = capMyStartBeat + li * 4.0 + 3.0;
 		double diff = Math.abs(b - targetBeat);
-		if (diff <= 1.2) {
-			int g = diff <= 0.40 ? Room6Battle.GRADE_COLD
-					: (diff <= 0.78 ? Room6Battle.GRADE_GOOD : Room6Battle.GRADE_OK);
+		if (diff <= WINDOW_BEATS) {
+			int g = diff <= WINDOW_BEATS * 0.34 ? Room6Battle.GRADE_COLD
+					: (diff <= WINDOW_BEATS * 0.64 ? Room6Battle.GRADE_GOOD : Room6Battle.GRADE_OK);
 			emitGrade(li, g, capRhymes[li] != null ? capRhymes[li] : "SPACE");
 		}
 	}
@@ -273,24 +283,29 @@ public final class Room6Mic {
 				boolean voiced = rms > Math.max(noiseFloor * 3.5, 400.0);
 				liveLevel = (float) Math.min(1.0, rms / 6000.0);
 
-				// 3. Пишем PCM и статистику речи ТОЛЬКО во время твоего 16-дольного хода!
+				// 3. Пишем PCM и статистику речи ТОЛЬКО во время твоего 16-дольного хода (отдельно считаем доли 1–3 до рифмы)!
 				if (curBeat >= capMyStartBeat - 0.5 && curBeat <= capMyEndBeat + 1.0) {
 					synchronized (pcmBuf) {
 						if (pcmBuf.size() < MAX_SAMPLES * 2) pcmBuf.write(pcm16, 0, len16);
 					}
 					totalFrames++;
-					int li = Math.max(0, Math.min(3, (int) Math.floor((curBeat - capMyStartBeat) / 4.0)));
+					double rel = curBeat - capMyStartBeat;
+					int li = Math.max(0, Math.min(3, (int) Math.floor(rel / 4.0)));
+					double inBar = rel - li * 4.0;
 					lineFrames[li]++;
 					if (voiced) {
 						voicedFrames++;
 						lineVoiced[li]++;
 					}
+					if (rel >= 0.0 && rel < 16.0 && inBar >= 0.0 && inBar < 2.75) {
+						lineLeadFrames[li]++;
+						if (voiced) lineLeadVoiced[li]++;
+					}
 					if (voiced && rms > prevRms * 1.35) {
-						double inBar = (curBeat - capMyStartBeat) - li * 4.0;
 						double nearBeat = Math.abs(inBar - Math.round(inBar));
 						rhythmChecks++;
-						if (nearBeat < 0.30) rhythmHits += 1.0f;
-						else if (nearBeat < 0.45) rhythmHits += 0.5f;
+						if (nearBeat < 0.28) rhythmHits += 1.0f;
+						else if (nearBeat < 0.42) rhythmHits += 0.5f;
 					}
 				}
 				prevRms = rms;
@@ -330,17 +345,19 @@ public final class Room6Mic {
 					gradeWord(w, finalOffset);
 				}
 			}
-			// Резервная оценка только если Vosk не успел загрузиться, но игрок говорил в микрофон
+			// Резервная оценка только если Vosk не успел загрузиться, но игрок уверенно говорил в микрофон
 			if (vosk == null) {
 				for (int i = 0; i < 4; i++) {
 					if (lineGrades[i] == Room6Battle.GRADE_NONE && lineFrames[i] > 0) {
 						float ratio = (float) lineVoiced[i] / lineFrames[i];
-						if (ratio >= 0.28f) {
-							emitGrade(i, ratio >= 0.52f ? Room6Battle.GRADE_GOOD : Room6Battle.GRADE_OK, "");
+						if (ratio >= 0.42f) {
+							emitGrade(i, Room6Battle.GRADE_OK, "");
 						}
 					}
 				}
 			}
+			// Свободная расшифровка всего куплета (4 строки) локальным русским Vosk для анти-халтурной проверки на сервере!
+			lastTranscript = transcribeTurnOffline();
 			sendRecordedAudioIfNeeded();
 		} catch (Throwable t) {
 			lastError = t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName();
@@ -353,14 +370,16 @@ public final class Room6Mic {
 		}
 	}
 
-	/** Как Session.acceptWords(): финальные слова засчитываем сразу, частичные — после 2 подтверждений подряд! */
+	/** Как Session.acceptWords(): финальные слова с conf >= 0.52 сразу, частичные >= 0.65 — после 2 подтверждений! */
 	private static Set<String> acceptWords(List<Room6Vosk.Word> words, Set<String> prevPartial, double micOffset) {
 		Set<String> nextPartial = new HashSet<>();
 		for (Room6Vosk.Word w : words) {
 			if (!w.partial()) {
+				if (w.conf() < MIN_FINAL_CONF) continue;
 				lastHeardWord = w.text();
 				gradeWord(w, micOffset);
 			} else {
+				if (w.conf() < MIN_PARTIAL_CONF) continue;
 				String key = w.text() + "@" + Math.round(w.start() * 10.0);
 				nextPartial.add(key);
 				if (prevPartial.contains(key)) {
@@ -372,7 +391,12 @@ public final class Room6Mic {
 		return nextPartial;
 	}
 
-	/** Точный порт Round.onWord(word, musicTime): привязываем слово по его реальному времени произнесения! */
+	/**
+	 * Строгий Босс Тир-5 порт Round.onWord + Round.capByVoice из FreestyleBattle:
+	 * - Узкое окно ±0.72 доли вокруг 4-й доли.
+	 * - Анти-халтура в реальном времени: если на долях 1–3 перед рифмой была тишина (<14% голоса),
+	 *   вбрасывание одного последнего слова СРАЗУ бракуется как МИМО! При слабой подводке (<28%) — потолок ПРОХЛАДНО.
+	 */
 	private static void gradeWord(Room6Vosk.Word w, double micOffset) {
 		double musicSec = w.start() + micOffset - LATENCY_SEC;
 		double heardBeat = capBeat.beatAt(musicSec);
@@ -390,12 +414,63 @@ public final class Room6Mic {
 		}
 		if (bestIdx < 0) return;
 
+		float leadFill = lineLeadFrames[bestIdx] >= 12
+				? (float) lineLeadVoiced[bestIdx] / lineLeadFrames[bestIdx]
+				: 1.0f;
+		if (leadFill < MIN_LEAD_FILL_REJECT) {
+			// Промолчал всю строку и выкрикнул только последнее слово — жёстко бракуем!
+			emitGrade(bestIdx, Room6Battle.GRADE_MISS, w.text());
+			return;
+		}
+
+		double windowMs = WINDOW_BEATS * capBeat.beatLength() * 1000.0;
 		double errorMs = bestAbsDelta * capBeat.beatLength() * 1000.0;
-		double coldMs = Math.max(300.0, capBeat.beatLength() * 520.0);
-		double goodMs = Math.max(580.0, capBeat.beatLength() * 980.0);
+		double coldMs = Math.max(115.0, windowMs * 0.34);
+		double goodMs = Math.max(220.0, windowMs * 0.64);
 		int grade = errorMs <= coldMs ? Room6Battle.GRADE_COLD
 				: (errorMs <= goodMs ? Room6Battle.GRADE_GOOD : Room6Battle.GRADE_OK);
+		if (leadFill < MIN_LEAD_FILL_CAP && grade > Room6Battle.GRADE_OK) {
+			grade = Room6Battle.GRADE_OK;
+		}
 		emitGrade(bestIdx, grade, w.text());
+	}
+
+	/** Быстрая пакетная расшифровка записанного 16-дольного куплета свободным русским Vosk (занимает ~0.3 сек). */
+	private static String transcribeTurnOffline() {
+		if (!Room6Vosk.isReady()) return "__NO_VOSK__";
+		byte[] pcm;
+		synchronized (pcmBuf) { pcm = pcmBuf.toByteArray(); }
+		if (pcm.length < 3200) return "";
+		try (Room6Vosk.Session free = Room6Vosk.openFreeDictationWords()) {
+			if (free == null) return "__NO_VOSK__";
+			List<Room6Vosk.Word> allWords = new ArrayList<>();
+			byte[] chunk = new byte[3200];
+			for (int off = 0; off < pcm.length; off += chunk.length) {
+				int len = Math.min(chunk.length, pcm.length - off);
+				System.arraycopy(pcm, off, chunk, 0, len);
+				for (Room6Vosk.Word w : free.feed(chunk, len)) {
+					if (!w.partial()) allWords.add(w);
+				}
+			}
+			allWords.addAll(free.flush());
+			StringBuilder[] lines = {new StringBuilder(), new StringBuilder(), new StringBuilder(), new StringBuilder()};
+			double beatLen = capBeat.beatLength();
+			for (Room6Vosk.Word w : allWords) {
+				if (w.text() == null || w.text().isBlank()) continue;
+				// pcmBuf пишется с (capMyStartBeat - 0.5) доли
+				double relBeat = (w.start() / beatLen) - 0.5;
+				int li = Math.max(0, Math.min(3, (int) Math.floor(relBeat / 4.0)));
+				if (!lines[li].isEmpty()) lines[li].append(' ');
+				lines[li].append(w.text());
+			}
+			String joined = lines[0] + " / " + lines[1] + " / " + lines[2] + " / " + lines[3];
+			if (joined.length() > 480) joined = joined.substring(0, 480);
+			VadimNaTrone.LOG.info("[room6-mic] Свободная расшифровка Vosk (раунд {}): «{}»", capRound, joined);
+			return joined;
+		} catch (Throwable t) {
+			VadimNaTrone.LOG.warn("[room6-mic] Ошибка свободной расшифровки Vosk: {}", t.toString());
+			return "__NO_VOSK__";
+		}
 	}
 
 	private static synchronized void sendRecordedAudioIfNeeded() {
@@ -405,7 +480,8 @@ public final class Room6Mic {
 		byte[] raw;
 		synchronized (pcmBuf) { raw = pcmBuf.toByteArray(); pcmBuf.reset(); }
 		float speech = totalFrames > 0 ? Math.min(1.0f, (float) voicedFrames / totalFrames) : 0f;
-		float rhythm = rhythmChecks >= 3 ? Math.min(100f, (rhythmHits / rhythmChecks) * 100f) : (speech > 0.1f ? 55f : 0f);
+		float rhythm = rhythmChecks >= 3 ? Math.min(100f, (rhythmHits / rhythmChecks) * 100f) : (speech > 0.1f ? 50f : 0f);
+		final String transcript = lastTranscript != null ? lastTranscript : "";
 		byte[] adpcm = encodeAdpcm(raw);
 		int totalChunks = Math.max(1, (adpcm.length + CHUNK_BYTES - 1) / CHUNK_BYTES);
 		for (int i = 0; i < totalChunks; i++) {
@@ -415,9 +491,10 @@ public final class Room6Mic {
 			if (len > 0) System.arraycopy(adpcm, off, slice, 0, len);
 			final int idx = i;
 			final float fSpeech = speech, fRhythm = rhythm;
+			final String fTr = (i == 0) ? transcript : "";
 			Minecraft.getInstance().execute(() -> {
 				if (ClientPlayNetworking.canSend(HubPayloads.Room6AudioChunk.TYPE)) {
-					ClientPlayNetworking.send(new HubPayloads.Room6AudioChunk(r, t, idx, totalChunks, fSpeech, fRhythm, slice));
+					ClientPlayNetworking.send(new HubPayloads.Room6AudioChunk(r, t, idx, totalChunks, fSpeech, fRhythm, fTr, slice));
 				}
 			});
 		}
@@ -429,7 +506,7 @@ public final class Room6Mic {
 		Thread th = recThread;
 		recThread = null;
 		new Thread(() -> {
-			if (th != null) try { th.join(400); } catch (InterruptedException ignored) {}
+			if (th != null) try { th.join(1400); } catch (InterruptedException ignored) {}
 			sendRecordedAudioIfNeeded();
 		}, "vadim-r6-mic-finish").start();
 	}

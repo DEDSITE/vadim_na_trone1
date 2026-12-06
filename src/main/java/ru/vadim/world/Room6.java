@@ -2,6 +2,7 @@ package ru.vadim.world;
 
 import com.mojang.serialization.Codec;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerEntityEvents;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.event.player.AttackEntityCallback;
 import net.fabricmc.fabric.api.event.player.UseEntityCallback;
@@ -171,9 +172,17 @@ public final class Room6 {
 	/** Прямой ПКМ по твёрдому блоку ModBlocks.MIC_STAND (слоты 0..2 = микрофоны игроков, 3 = микрофон Вадима). */
 	public static void onMicStandBlockUse(ServerLevel sl, ServerPlayer sp, int micIdx) {
 		if (!in(sp)) return;
+		if (sp.isSpectator()) {
+			sp.displayClientMessage(Component.literal("Ты в режиме наблюдателя! Введи /reset чтобы пройти комнату заново.")
+					.withStyle(ChatFormatting.YELLOW), true);
+			return;
+		}
 		long now = sl.getServer().getTickCount();
-		if (now - lastInteract.getOrDefault(sp.getUUID(), -10L) < 8) return;
+		Long prev = lastInteract.get(sp.getUUID());
+		if (prev != null && now >= prev && now - prev < 8) return;
 		lastInteract.put(sp.getUUID(), now);
+		VadimNaTrone.LOG.info("[room6] ПКМ по микрофону: player={}, slot={}, phase={}, ready={}",
+				sp.getName().getString(), micIdx, phase, readyMics.size());
 		if (micIdx >= 3) {
 			sp.displayClientMessage(Component.literal("Это микрофон МС Вадима! Встань к одному из 3 микрофонов в ринге.")
 					.withStyle(ChatFormatting.GOLD), true);
@@ -185,7 +194,7 @@ public final class Room6 {
 			sp.displayClientMessage(Component.literal("Баттл уже идёт! Говори целевые рифмы на 4-ю долю!")
 					.withStyle(ChatFormatting.AQUA), true);
 		} else {
-			sp.displayClientMessage(Component.literal("Вадим уже повержен! Смотри на дверь «ВЫЙДЕТ ТОЛЬКО ОДИН» справа.")
+			sp.displayClientMessage(Component.literal("Вадим уже повержен! Смотри на дверь «ВЫЙДЕТ ТОЛЬКО ОДИН» (или /reset для рестарта).")
 					.withStyle(ChatFormatting.RED), true);
 		}
 	}
@@ -195,6 +204,7 @@ public final class Room6 {
 		clearEntities(l);
 		readyMics.clear();
 		readyLaunchTicks = 0;
+		Room6Arena.ensureMicStands(l);
 		Room6Lights.ensureSpotlights(l);
 		spawned = Room6Arena.spawnAllEntities(l, live, TAG, DOOR_BTN, MIC_BTN_PREFIX);
 		applyStageVisuals(l);
@@ -365,6 +375,54 @@ public final class Room6 {
 	}
 
 	public static void resetAll(ServerLevel l) {
+		resetAll(l, null);
+	}
+
+	/** Полный сброс Комнаты 6 (по /reset, /vadim room6 reset и /vadim room6 rebuild): снова кликабельные микрофоны и чистый старт! */
+	public static void resetAll(ServerLevel l, ServerPlayer initiator) {
+		if (l == null) return;
+		ensureChunksForced(l);
+		Room6Battle.stop(l);
+		phase = PHASE_IDLE;
+		phaseTick = 0;
+		finalDoorOpen = false;
+		traitorId = null;
+		traitorName = "";
+		victims.clear();
+		participants.clear();
+		betrayedTimers.clear();
+		pendingBanner.clear();
+		lastInteract.clear();
+		readyMics.clear();
+		readyLaunchTicks = 0;
+		Room6Arena.ensureMicStands(l);
+		Room6Arena.setFinalDoorOpen(l, false);
+		Room6Arena.setPressBackSeal(l, false);
+		Room6Arena.resetPressBlocks(l);
+		setup(l);
+
+		List<ServerPlayer> targets = new ArrayList<>(playersInRoom6(l));
+		if (initiator != null && targets.stream().noneMatch(p -> p.getUUID().equals(initiator.getUUID()))) {
+			targets.add(initiator);
+		}
+		for (ServerPlayer p : targets) {
+			Room5Mine.stripMinePick(p);
+			Room4Final.deduplicateKnife(p);
+			if (!p.isCreative()) p.setGameMode(GameType.ADVENTURE);
+			p.teleportTo(l, Room6Arena.SPAWN.x, Room6Arena.SPAWN.y, Room6Arena.SPAWN.z, Set.of(), 180f, 0f, true);
+			p.fallDistance = 0;
+			p.setHealth(p.getMaxHealth());
+			p.getFoodData().setFoodLevel(20);
+			p.getFoodData().setSaturation(5f);
+			participants.add(p.getName().getString());
+			pendingBanner.put(p.getUUID(), "КЛУБ «ТРОН» СБРОШЕН · ЖМИТЕ ПКМ ПО МИКРОФОНАМ!");
+		}
+		updateMicLabels(l);
+		syncAll(l);
+		Room6Battle.syncAll(l);
+	}
+
+	private static void resetAfterCredits(ServerLevel l) {
 		Room6Battle.stop(l);
 		phase = PHASE_IDLE;
 		phaseTick = 0;
@@ -374,16 +432,16 @@ public final class Room6 {
 		victims.clear();
 		betrayedTimers.clear();
 		pendingBanner.clear();
-		Room6Arena.setFinalDoorOpen(l, false);
-		Room6Arena.setPressBackSeal(l, false);
-		Room6Arena.resetPressBlocks(l);
-		setup(l);
-		for (ServerPlayer p : playersInRoom6(l)) {
-			if (!p.isCreative()) p.setGameMode(GameType.ADVENTURE);
-			p.teleportTo(l, Room6Arena.SPAWN.x, Room6Arena.SPAWN.y, Room6Arena.SPAWN.z, Set.of(), 180f, 0f, true);
-			p.setHealth(p.getMaxHealth());
+		lastInteract.clear();
+		readyMics.clear();
+		readyLaunchTicks = 0;
+		if (l != null) {
+			Room6Arena.setFinalDoorOpen(l, false);
+			Room6Arena.setPressBackSeal(l, false);
+			Room6Arena.resetPressBlocks(l);
+			applyStageVisuals(l);
+			updateMicLabels(l);
 		}
-		syncAll(l);
 	}
 
 	private static void startPress(ServerLevel l, ServerPlayer traitor) {
@@ -525,6 +583,24 @@ public final class Room6 {
 	// ======================================================================= регистрация событий
 
 	public static void register() {
+		ServerLifecycleEvents.SERVER_STARTED.register(server -> {
+			forcedLevel = null;
+			live.clear();
+			spawned = null;
+			phase = PHASE_IDLE;
+			phaseTick = 0;
+			finalDoorOpen = false;
+			traitorId = null;
+			traitorName = "";
+			victims.clear();
+			participants.clear();
+			betrayedTimers.clear();
+			pendingBanner.clear();
+			lastInteract.clear();
+			readyMics.clear();
+			readyLaunchTicks = 0;
+			Room6Battle.resetState();
+		});
 		ServerTickEvents.END_SERVER_TICK.register(Room6::tick);
 		ServerEntityEvents.ENTITY_LOAD.register((e, level) -> {
 			if (level.dimension() != Places.ROOMS) return;
@@ -536,7 +612,12 @@ public final class Room6 {
 			ctx.server().execute(() -> {
 				ServerPlayer p = ctx.player();
 				if (payload.action() == 1 && in(p) && phase == PHASE_CREDITS) {
+					ServerLevel rooms = Places.rooms(ctx.server());
 					Hub.sendToHub(p);
+					// Если все игроки уже вышли из титров — сразу сбрасываем фазу в IDLE, чтобы не залипла в PHASE_CREDITS!
+					if (rooms != null && playersInRoom6(rooms).isEmpty()) {
+						resetAfterCredits(rooms);
+					}
 				}
 			});
 		});
@@ -832,11 +913,10 @@ public final class Room6 {
 			syncAll(l);
 		}
 
-		// По окончании титров мягко возвращаем всех в Бар «Трон»
+		// По окончании титров мягко возвращаем всех в Бар «Трон» и сбрасываем клуб в чистый IDLE
 		if (phase == PHASE_CREDITS && phaseTick >= CREDITS_DURATION) {
 			for (ServerPlayer p : here) Hub.sendToHub(p);
-			phase = PHASE_IDLE;
-			phaseTick = 0;
+			resetAfterCredits(l);
 		}
 
 		if (now % 4 == 0 || !pendingBanner.isEmpty() || phase == PHASE_PRESS || !betrayedTimers.isEmpty()) {

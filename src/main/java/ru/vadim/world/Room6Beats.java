@@ -6,10 +6,10 @@ import java.util.Random;
 import java.util.Set;
 
 /**
- * Каталог из 9 лучших баттл-битов из FreestyleBattle с нарастанием BPM по раундам:
- * - Раунд 1 (Tier 1, ~100–105 BPM): раскачка (Scratch & Spank, Jittery Funk Break, Balalaika Hustle)
- * - Раунд 2 (Tier 2, ~113–123 BPM): накал (Gritty Brass Beat, Cellule Noire, Purple Glitch)
- * - Раунд 3 (Tier 3, ~126–136 BPM): финал (Bandit's Feast, Boss Mode, Skippy Club Beat)
+ * Каталог из 9 лучших баттл-битов из FreestyleBattle с нарастанием BPM на все 5 раундов (без повторов!):
+ * - Раунды 1–2 (Tier 1, ~100–105 BPM): раскачка (Scratch & Spank, Jittery Funk Break, Balalaika Hustle)
+ * - Раунд 3 (Tier 2, ~113–123 BPM): накал (Gritty Brass Beat, Cellule Noire, Purple Glitch)
+ * - Раунды 4–5 (Tier 3, ~126–136 BPM): финал-босс (Bandit's Feast, Boss Mode, Skippy Club Beat)
  */
 public final class Room6Beats {
 	public record Beat(String id, String title, double bpm, double firstBeat, int bars, int tier) {
@@ -59,9 +59,13 @@ public final class Room6Beats {
 		return DEFAULT;
 	}
 
-	/** Подбирает случайный бит нужного тира (1..3) без повторов внутри матча. */
+	/** Подбирает случайный бит нужного тира (1..3) на 5 раундов без повторов внутри матча. */
 	public static Beat pickForRound(int roundNum, Set<String> usedIds, Random rng) {
-		int tier = Math.max(1, Math.min(3, roundNum));
+		int tier = switch (roundNum) {
+			case 1, 2 -> 1;
+			case 3 -> 2;
+			default -> 3;
+		};
 		List<Beat> pool = new ArrayList<>();
 		for (Beat b : ALL) {
 			if (b.tier() == tier && (usedIds == null || !usedIds.contains(b.id()))) {

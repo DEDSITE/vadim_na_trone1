@@ -354,7 +354,7 @@ public final class HubPayloads {
 		@Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
 	}
 
-	/** Комната 6 (9в): синхронизация рэп-баттла 2–3 MC vs Вадим (3 раунда, смена битов, ShowHud + Vosk). */
+	/** Комната 6 (9в): синхронизация рэп-баттла 2–3 MC vs Вадим (5 раундов, смена битов, ShowHud + Vosk). */
 	public record Room6BattleState(int subPhase, int roundNum, int maxRounds, int teamPts, int vadimPts,
 			String beatId, double roundBeat, int subTick, int subDuration, int turnIndex, String activeMcName, boolean yourTurn,
 			String rosterText, String vadimVerseText, String allRhymesText, String gradesText, float teamAcc,
@@ -422,9 +422,9 @@ public final class HubPayloads {
 		@Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
 	}
 
-	/** Комната 6 (9в), клиент → сервер: чанк записи голоса MC (16 kHz IMA-ADPCM, до 16 КБ). */
+	/** Комната 6 (9в), клиент → сервер: чанк записи голоса MC (16 kHz IMA-ADPCM, до 16 КБ + локальная расшифровка Vosk в чанке 0). */
 	public record Room6AudioChunk(int roundNum, int turnIndex, int chunkIdx, int totalChunks,
-			float speechRatio, float rhythmScore, byte[] data) implements CustomPacketPayload {
+			float speechRatio, float rhythmScore, String transcript, byte[] data) implements CustomPacketPayload {
 		public static final Type<Room6AudioChunk> TYPE = new Type<>(VadimNaTrone.id("room6_audio_chunk"));
 		public static final StreamCodec<RegistryFriendlyByteBuf, Room6AudioChunk> CODEC = StreamCodec.of(
 				(buf, v) -> {
@@ -434,17 +434,18 @@ public final class HubPayloads {
 					buf.writeVarInt(v.totalChunks);
 					buf.writeFloat(v.speechRatio);
 					buf.writeFloat(v.rhythmScore);
+					buf.writeUtf(v.transcript == null ? "" : v.transcript, 512);
 					buf.writeByteArray(v.data);
 				},
 				buf -> new Room6AudioChunk(buf.readVarInt(), buf.readVarInt(), buf.readVarInt(), buf.readVarInt(),
-						buf.readFloat(), buf.readFloat(), buf.readByteArray(20480))
+						buf.readFloat(), buf.readFloat(), buf.readUtf(512), buf.readByteArray(20480))
 		);
 		@Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
 	}
 
-	/** Комната 6 (9в), сервер → клиент-судья: пересылка чанка аудио каждого MC клиенту с ключом! */
+	/** Комната 6 (9в), сервер → клиент-судья: пересылка чанка аудио и расшифровки каждого MC клиенту с ключом! */
 	public record Room6JudgeRelay(int roundNum, int playerIdx, int totalPlayers, String playerName,
-			String rhymes, String vadimVerse, float speechRatio, float rhythmScore,
+			String rhymes, String vadimVerse, float speechRatio, float rhythmScore, String transcript,
 			int chunkIdx, int totalChunks, byte[] data) implements CustomPacketPayload {
 		public static final Type<Room6JudgeRelay> TYPE = new Type<>(VadimNaTrone.id("room6_judge_relay"));
 		public static final StreamCodec<RegistryFriendlyByteBuf, Room6JudgeRelay> CODEC = StreamCodec.of(
@@ -457,13 +458,15 @@ public final class HubPayloads {
 					buf.writeUtf(v.vadimVerse, 384);
 					buf.writeFloat(v.speechRatio);
 					buf.writeFloat(v.rhythmScore);
+					buf.writeUtf(v.transcript == null ? "" : v.transcript, 512);
 					buf.writeVarInt(v.chunkIdx);
 					buf.writeVarInt(v.totalChunks);
 					buf.writeByteArray(v.data);
 				},
 				buf -> new Room6JudgeRelay(buf.readVarInt(), buf.readVarInt(), buf.readVarInt(),
 						buf.readUtf(48), buf.readUtf(128), buf.readUtf(384),
-						buf.readFloat(), buf.readFloat(), buf.readVarInt(), buf.readVarInt(), buf.readByteArray(20480))
+						buf.readFloat(), buf.readFloat(), buf.readUtf(512),
+						buf.readVarInt(), buf.readVarInt(), buf.readByteArray(20480))
 		);
 		@Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
 	}

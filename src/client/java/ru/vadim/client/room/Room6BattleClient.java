@@ -132,6 +132,7 @@ public final class Room6BattleClient {
 
 	public static int subPhase() { return subPhase; }
 	public static int roundNum() { return roundNum; }
+	public static int maxRounds() { return maxRounds; }
 	public static int teamPts() { return teamPts; }
 	public static int vadimPts() { return vadimPts; }
 	public static String activeMcName() { return activeMcName; }
@@ -258,10 +259,15 @@ public final class Room6BattleClient {
 
 	private static void showStatus(net.minecraft.client.player.LocalPlayer p) {
 		if (p == null) return;
-		p.displayClientMessage(Component.literal("=== Комната 6 · Vosk & Микрофон ===").withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD), false);
-		p.displayClientMessage(Component.literal("Локальный Vosk (русский): "
-				+ (Room6Vosk.isReady() ? "ГОТОВ" : (Room6Vosk.isLoading() ? "загружается..." : "ошибка (" + Room6Vosk.error() + ")")))
+		p.displayClientMessage(Component.literal("=== Комната 6 · Судья, Vosk & Микрофон ===").withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD), false);
+		p.displayClientMessage(Component.literal("Локальный Vosk (русский, Тир 5 Босс): "
+				+ (Room6Vosk.isReady() ? "ГОТОВ (строгий режим: порог 72% + проверка текста)"
+				: (Room6Vosk.isLoading() ? "загружается..." : "ошибка (" + Room6Vosk.error() + ")")))
 				.withStyle(Room6Vosk.isReady() ? ChatFormatting.GREEN : ChatFormatting.YELLOW), false);
+		p.displayClientMessage(Component.literal("ИИ-судья (понимает смысл и палит бред): "
+				+ (Room6Judge.isReady() ? "АКТИВЕН (" + Room6Judge.providerName().toUpperCase() + ", макс. строгость 5/5)"
+				: "не подключён — для оценки смысла/рифм задай /vadimjudge key <Groq_или_Gemini>"))
+				.withStyle(Room6Judge.isReady() ? ChatFormatting.GREEN : ChatFormatting.GOLD), false);
 		p.displayClientMessage(Component.literal("Микрофон: " + (Room6Judge.micName().isEmpty() ? "системный по умолчанию" : Room6Judge.micName())
 				+ " · Нажать [K] для настройки и проверки").withStyle(ChatFormatting.AQUA), false);
 	}

@@ -223,17 +223,34 @@ public final class Room6Vosk {
 		}
 	}
 
+	/** Свободная русская диктовка с таймстампами каждого слова (для анти-халтурной проверки строк локальным Vosk). */
+	public static Session openFreeDictationWords() {
+		Pointer m = modelPtr;
+		if (m == null) return null;
+		try {
+			Pointer rec = Lib.vosk_recognizer_new(m, SAMPLE_RATE);
+			if (rec == null) return null;
+			Lib.vosk_recognizer_set_words(rec, 1);
+			return new Session(rec);
+		} catch (Throwable t) {
+			return null;
+		}
+	}
+
+	/** Строгое сопоставление целевого слова-рифмы (точное совпадение или падежное окончание от 4+ букв, без левых подстрок). */
 	public static boolean matchesRhyme(String heard, String target) {
 		if (heard == null || target == null) return false;
 		String h = normalize(heard);
 		String t = normalize(target);
 		if (h.isEmpty() || t.isEmpty()) return false;
 		if (h.equals(t)) return true;
-		if (h.contains(t) || t.contains(h)) return Math.min(h.length(), t.length()) >= 3;
-		int stem = Math.min(h.length(), t.length());
-		if (stem >= 4) {
-			int prefix = Math.max(4, stem - 1);
-			if (h.regionMatches(0, t, 0, Math.min(prefix, stem))) return true;
+		if (t.length() >= 4 && h.length() >= 4) {
+			int minLen = Math.min(h.length(), t.length());
+			int maxLen = Math.max(h.length(), t.length());
+			if (maxLen - minLen <= 2) {
+				int reqPrefix = Math.max(4, t.length() - 1);
+				if (minLen >= reqPrefix && h.regionMatches(0, t, 0, reqPrefix)) return true;
+			}
 		}
 		return false;
 	}

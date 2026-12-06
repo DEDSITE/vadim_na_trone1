@@ -267,7 +267,8 @@ public final class Room6LedScreen {
 			drawTextCentered("ВЫЙДЕТ", W / 2, 48, 2, c1, pack(255, 16, 36));
 			drawTextCentered("ТОЛЬКО ОДИН", W / 2, 72, 2, pack(255, 118, 128), pack(220, 12, 30));
 		} else if (phase == Room6.PHASE_BATTLE && sub != Room6Battle.SUB_NONE) {
-			String top = "РАУНД " + Room6BattleClient.roundNum() + "/3 · " + Room6BattleClient.teamPts() + " : " + Room6BattleClient.vadimPts();
+			String top = "РАУНД " + Room6BattleClient.roundNum() + "/" + Room6BattleClient.maxRounds()
+					+ " · " + Room6BattleClient.teamPts() + " : " + Room6BattleClient.vadimPts();
 			String bot;
 			if (sub == Room6Battle.SUB_VADIM) bot = "MC ВАДИМ";
 			else if (sub == Room6Battle.SUB_PLAYER_TURN) {
