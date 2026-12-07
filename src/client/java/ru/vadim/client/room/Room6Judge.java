@@ -9,12 +9,21 @@ import net.minecraft.client.Minecraft;
 import ru.vadim.VadimNaTrone;
 import ru.vadim.net.HubPayloads;
 
+import javax.net.ssl.SNIHostName;
+import javax.net.ssl.SSLParameters;
+import javax.net.ssl.SSLSocket;
+import javax.net.ssl.SSLSocketFactory;
+import java.io.BufferedInputStream;
 import java.io.ByteArrayOutputStream;
-import java.net.Authenticator;
+import java.io.EOFException;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.InetSocketAddress;
-import java.net.PasswordAuthentication;
-import java.net.ProxySelector;
+import java.net.Socket;
+import java.net.SocketTimeoutException;
 import java.net.URI;
+import java.net.UnknownHostException;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -26,6 +35,7 @@ import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -39,21 +49,62 @@ import java.util.regex.Pattern;
 /**
  * Клиентский ИИ-судья для рэп-баттла 3 MC vs Вадим (Комната 6):
  * - Работает у ЛЮБОГО одного игрока в пати с ключом (не важно, кто хостит сервер!).
- * - Поддерживает бесплатный Groq (gsk_... -> Whisper-large-v3-turbo + Llama-3.3-70b),
- *   бесплатный Google Gemini (AIza... -> автоподбор актуальной Gemini Flash напрямую по WAV-аудио!) и любой custom OpenAI URL.
- * - Поддерживает локальный HTTP-прокси (например 127.0.0.1:10808 от Hiddify/v2rayN), чтобы не трогать пинг Radmin!
+ * - Поддерживает Google Gemini (AIza... -> автоподбор актуальной Gemini Flash напрямую по WAV-аудио!),
+ *   Groq (gsk_... -> Whisper-large-v3-turbo + Llama-3.3-70b) и любой custom OpenAI URL.
+ * - Полноценный нативный прокси-туннель: HTTP (CONNECT + Basic Auth) и SOCKS5 (RFC 1928/1929 + удалённый DNS),
+ *   без глобального вмешательства в сеть Minecraft и Radmin!
  * - Настройки сохраняются локально в config/vadim-judge.properties и никогда не светятся в чате.
  */
 public final class Room6Judge {
+	public enum ProxyType {
+		OFF("off", "Выкл"),
+		HTTP("http", "HTTP"),
+		SOCKS5("socks5", "SOCKS5");
+
+		public final String id;
+		public final String label;
+		ProxyType(String id, String label) { this.id = id; this.label = label; }
+
+		public static ProxyType parse(String s) {
+			if (s == null) return OFF;
+			String t = s.trim().toLowerCase(Locale.ROOT);
+			if (t.equals("http") || t.equals("https")) return HTTP;
+			if (t.equals("socks5") || t.equals("socks") || t.equals("socks5h")) return SOCKS5;
+			return OFF;
+		}
+	}
+
+	public record ParsedProxy(ProxyType type, String host, int port, String user, String pass) {
+		public boolean enabled() { return type != ProxyType.OFF && host != null && !host.isEmpty() && port > 0; }
+		public String shortLabel() { return enabled() ? (type.label + " " + host + ":" + port) : "напрямую"; }
+	}
+
+	public record TestResult(boolean ok, String message) {}
+
+	private record HttpResp(int status, String body) {}
+
+	private record RuntimeCfg(String key, String customUrl, String model, ParsedProxy proxy) {
+		String provider() {
+			if (key.isEmpty()) return "offline";
+			if (!customUrl.isEmpty()) return "custom";
+			if (key.startsWith("gsk_")) return "groq";
+			if (key.startsWith("AIza")) return "gemini";
+			return "openai";
+		}
+	}
+
 	private static final Path CONFIG_PATH = FabricLoader.getInstance().getConfigDir().resolve("vadim-judge.properties");
+	private static final Pattern GEMINI_VER = Pattern.compile("gemini-(\\d+)(?:\\.(\\d+))?");
+	private static final Pattern IPV4_PAT = Pattern.compile("^\\d{1,3}(?:\\.\\d{1,3}){3}$");
 
 	private static String apiKey = "";
 	private static String customUrl = "";
-	private static String modelOverride = "";
-	private static String proxySpec = ""; // host:port или login:pass@host:port
+	private static String modelOverride = ""; // "", "lite", или точное имя модели
+	private static ProxyType proxyType = ProxyType.OFF;
+	private static String proxySpec = ""; // ip:port, user:pass@ip:port, ip:port:user:pass
 	private static String micName = "";
 	private static volatile String discoveredGeminiModel = "";
-	private static final Pattern GEMINI_VER = Pattern.compile("gemini-(\\d+)(?:\\.(\\d+))?");
+	private static volatile String discoveredGeminiLiteModel = "";
 
 	// Буфер входящих от сервера записей раунда для судейства
 	private static int relayRound = -1;
@@ -90,6 +141,16 @@ public final class Room6Judge {
 			customUrl = p.getProperty("custom_url", "").trim();
 			modelOverride = p.getProperty("model", "").trim();
 			proxySpec = p.getProperty("proxy", "").trim();
+			String ptRaw = p.getProperty("proxy_type", "").trim();
+			if (!ptRaw.isEmpty()) {
+				proxyType = ProxyType.parse(ptRaw);
+			} else if (!proxySpec.isEmpty()) {
+				// Обратная совместимость со старым конфигом без proxy_type
+				String lo = proxySpec.toLowerCase(Locale.ROOT);
+				proxyType = (lo.startsWith("socks")) ? ProxyType.SOCKS5 : ProxyType.HTTP;
+			} else {
+				proxyType = ProxyType.OFF;
+			}
 			micName = p.getProperty("mic", "").trim();
 		} catch (Throwable t) {
 			VadimNaTrone.LOG.warn("[judge] Ошибка чтения конфига: {}", t.toString());
@@ -103,10 +164,11 @@ public final class Room6Judge {
 			p.setProperty("api_key", apiKey);
 			p.setProperty("custom_url", customUrl);
 			p.setProperty("model", modelOverride);
+			p.setProperty("proxy_type", proxyType.id);
 			p.setProperty("proxy", proxySpec);
 			p.setProperty("mic", micName);
 			try (var out = Files.newOutputStream(CONFIG_PATH)) {
-				p.store(out, "Vadim na Trone — AI Rap Battle Judge (Groq / Gemini / Custom URL + Proxy)");
+				p.store(out, "Vadim na Trone — AI Rap Battle Judge (Gemini / Groq / Custom URL + HTTP/SOCKS5 Proxy)");
 			}
 		} catch (Throwable t) {
 			VadimNaTrone.LOG.warn("[judge] Ошибка сохранения конфига: {}", t.toString());
@@ -114,42 +176,93 @@ public final class Room6Judge {
 	}
 
 	public static boolean isReady() { return !apiKey.isEmpty(); }
+	public static String apiKey() { return apiKey; }
 	public static String micName() { return micName; }
+	public static ProxyType proxyType() { return proxyType; }
 	public static String proxySpec() { return proxySpec; }
+	public static String modelOverride() { return modelOverride; }
 	public static String customUrl() { return customUrl; }
 
 	public static String providerName() {
-		if (apiKey.isEmpty()) return "offline";
-		if (!customUrl.isEmpty()) return "custom";
-		if (apiKey.startsWith("gsk_")) return "groq";
-		if (apiKey.startsWith("AIza")) return "gemini";
+		return providerForKey(apiKey, customUrl);
+	}
+
+	public static String providerForKey(String key, String url) {
+		String k = key == null ? "" : key.trim();
+		String u = url == null ? "" : url.trim();
+		if (k.isEmpty()) return "offline";
+		if (!u.isEmpty()) return "custom";
+		if (k.startsWith("gsk_")) return "groq";
+		if (k.startsWith("AIza")) return "gemini";
 		return "openai";
 	}
 
 	public static void setApiKey(String key) {
 		apiKey = key == null ? "" : key.trim();
-		discoveredGeminiModel = "";
+		clearModelCache();
 		save();
 		announceToServer();
 	}
 
 	public static void setModel(String model) {
-		modelOverride = (model == null || model.equalsIgnoreCase("auto") || model.equalsIgnoreCase("default") || model.equalsIgnoreCase("off"))
-				? "" : model.trim();
-		discoveredGeminiModel = "";
+		String m = model == null ? "" : model.trim();
+		if (m.equalsIgnoreCase("auto") || m.equalsIgnoreCase("default") || m.equalsIgnoreCase("off")) m = "";
+		else if (m.equalsIgnoreCase("lite") || m.equalsIgnoreCase("flash-lite")) m = "lite";
+		modelOverride = m;
+		clearModelCache();
 		save();
 	}
 
 	public static String activeModelHint() {
+		if (modelOverride.equalsIgnoreCase("lite")) {
+			return discoveredGeminiLiteModel.isEmpty() ? "Flash Lite (авто)" : discoveredGeminiLiteModel;
+		}
 		if (!modelOverride.isEmpty()) return modelOverride;
 		if (!discoveredGeminiModel.isEmpty()) return discoveredGeminiModel;
-		return providerName().equals("gemini") ? "auto (Gemini Flash)" : providerName();
+		return providerName().equals("gemini") ? "Авто (Gemini Flash)" : providerName();
 	}
 
 	public static void setProxy(String spec) {
-		proxySpec = (spec == null || spec.equalsIgnoreCase("off") || spec.equalsIgnoreCase("none")) ? "" : spec.trim();
-		discoveredGeminiModel = "";
+		String raw = spec == null ? "" : spec.trim();
+		if (raw.isEmpty() || raw.equalsIgnoreCase("off") || raw.equalsIgnoreCase("none")) {
+			proxyType = ProxyType.OFF;
+			proxySpec = "";
+		} else {
+			ProxyType detected = detectSchemeType(raw);
+			proxyType = detected != null ? detected : ProxyType.HTTP;
+			proxySpec = stripScheme(raw);
+		}
+		clearModelCache();
 		save();
+	}
+
+	public static void setProxy(ProxyType type, String spec) {
+		String raw = spec == null ? "" : spec.trim();
+		ProxyType detected = detectSchemeType(raw);
+		if (type == ProxyType.OFF) {
+			proxyType = ProxyType.OFF;
+			proxySpec = stripScheme(raw);
+		} else {
+			proxyType = (detected != null) ? detected : type;
+			proxySpec = stripScheme(raw);
+		}
+		clearModelCache();
+		save();
+	}
+
+	/** Сохраняет сразу все настройки из окна [K] -> «ИИ-судья и прокси». */
+	public static void saveUiSettings(String key, ProxyType pType, String pSpec, String model) {
+		apiKey = key == null ? "" : key.trim();
+		String rawP = pSpec == null ? "" : pSpec.trim();
+		ProxyType det = detectSchemeType(rawP);
+		proxyType = (pType == ProxyType.OFF) ? ProxyType.OFF : (det != null ? det : pType);
+		proxySpec = stripScheme(rawP);
+		String m = model == null ? "" : model.trim();
+		if (m.equalsIgnoreCase("auto") || m.equalsIgnoreCase("default")) m = "";
+		modelOverride = m;
+		clearModelCache();
+		save();
+		announceToServer();
 	}
 
 	public static void setCustomUrl(String url) {
@@ -163,6 +276,11 @@ public final class Room6Judge {
 		save();
 	}
 
+	private static void clearModelCache() {
+		discoveredGeminiModel = "";
+		discoveredGeminiLiteModel = "";
+	}
+
 	public static void announceToServer() {
 		Minecraft mc = Minecraft.getInstance();
 		mc.execute(() -> {
@@ -172,54 +290,443 @@ public final class Room6Judge {
 		});
 	}
 
-	private static HttpClient buildClient() {
-		HttpClient.Builder b = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10));
-		if (!proxySpec.isEmpty()) {
-			String clean = proxySpec.replace("http://", "").replace("https://", "").trim();
-			while (clean.endsWith("/")) clean = clean.substring(0, clean.length() - 1);
-			String user = "", pass = "";
-			int at = clean.lastIndexOf('@');
-			if (at >= 0) {
-				String auth = clean.substring(0, at);
-				clean = clean.substring(at + 1);
-				int colon = auth.indexOf(':');
-				user = colon >= 0 ? auth.substring(0, colon) : auth;
-				pass = colon >= 0 ? auth.substring(colon + 1) : "";
-			}
-			String[] parts = clean.split(":");
-			if (parts.length >= 2) {
-				try {
-					int port = Integer.parseInt(parts[1].trim());
-					b.proxy(ProxySelector.of(new InetSocketAddress(parts[0].trim(), port)));
-					if (parts.length == 4 && user.isEmpty()) {
-						user = parts[2].trim();
-						pass = parts[3].trim();
-					}
-					if (!user.isEmpty()) {
-						final String u = user, p = pass;
-						b.authenticator(new Authenticator() {
-							@Override protected PasswordAuthentication getPasswordAuthentication() {
-								return new PasswordAuthentication(u, p.toCharArray());
-							}
-						});
-					}
-				} catch (Exception ignored) {}
-			}
-		}
-		return b.build();
+	// ==================== УМНЫЙ ПАРСЕР ПРОКСИ (HTTP + SOCKS5 + AUTH) ====================
+
+	public static ProxyType detectSchemeType(String raw) {
+		if (raw == null) return null;
+		String lo = raw.trim().toLowerCase(Locale.ROOT);
+		if (lo.startsWith("socks5://") || lo.startsWith("socks5h://") || lo.startsWith("socks://")) return ProxyType.SOCKS5;
+		if (lo.startsWith("http://") || lo.startsWith("https://")) return ProxyType.HTTP;
+		return null;
 	}
 
+	public static String stripScheme(String raw) {
+		if (raw == null) return "";
+		String s = raw.trim();
+		int idx = s.indexOf("://");
+		if (idx >= 0) s = s.substring(idx + 3);
+		while (s.endsWith("/")) s = s.substring(0, s.length() - 1);
+		return s.trim();
+	}
+
+	/**
+	 * Разбирает любой популярный формат строки прокси:
+	 * - ip:port (например 127.0.0.1:10808)
+	 * - login:pass@ip:port (или с префиксом http:// / socks5://)
+	 * - ip:port:login:pass (формат Proxy6 / Proxyline)
+	 * - ip:port@login:pass
+	 */
+	public static ParsedProxy parseProxy(ProxyType requestedType, String raw) throws IllegalArgumentException {
+		String s = raw == null ? "" : raw.trim();
+		if (requestedType == ProxyType.OFF || s.isEmpty() || s.equalsIgnoreCase("off") || s.equalsIgnoreCase("none")) {
+			return new ParsedProxy(ProxyType.OFF, "", 0, "", "");
+		}
+		ProxyType detected = detectSchemeType(s);
+		ProxyType type = detected != null ? detected : requestedType;
+		String clean = stripScheme(s);
+		// Убираем случайные пробелы/переносы строк после копирования
+		clean = clean.replaceAll("\\s+", "");
+
+		String host = "";
+		int port = -1;
+		String user = "";
+		String pass = "";
+
+		int at = clean.lastIndexOf('@');
+		if (at >= 0) {
+			String left = clean.substring(0, at);
+			String right = clean.substring(at + 1);
+			int[] rightHp = trySplitHostPort(right);
+			if (rightHp != null) {
+				// Стандартный формат: user:pass@host:port
+				host = right.substring(0, rightHp[0]);
+				port = rightHp[1];
+				int c = left.indexOf(':');
+				user = c >= 0 ? left.substring(0, c) : left;
+				pass = c >= 0 ? left.substring(c + 1) : "";
+			} else {
+				int[] leftHp = trySplitHostPort(left);
+				if (leftHp != null) {
+					// Обратный формат: host:port@user:pass
+					host = left.substring(0, leftHp[0]);
+					port = leftHp[1];
+					int c = right.indexOf(':');
+					user = c >= 0 ? right.substring(0, c) : right;
+					pass = c >= 0 ? right.substring(c + 1) : "";
+				}
+			}
+		} else {
+			String[] parts = clean.split(":", 4);
+			if (parts.length == 2) {
+				host = parts[0];
+				port = parsePort(parts[1]);
+			} else if (parts.length == 4) {
+				// Формат ip:port:login:pass
+				host = parts[0];
+				port = parsePort(parts[1]);
+				user = parts[2];
+				pass = parts[3];
+			}
+		}
+
+		if (host.isEmpty() || port < 1 || port > 65535) {
+			throw new IllegalArgumentException("Неверный формат прокси! Нужен ip:порт или логин:пароль@ip:порт");
+		}
+		return new ParsedProxy(type, host, port, user, pass);
+	}
+
+	private static int[] trySplitHostPort(String s) {
+		int colon = s.lastIndexOf(':');
+		if (colon <= 0 || colon >= s.length() - 1) return null;
+		int p = parsePort(s.substring(colon + 1));
+		if (p < 1 || p > 65535) return null;
+		return new int[] { colon, p };
+	}
+
+	private static int parsePort(String s) {
+		try { return Integer.parseInt(s.trim()); } catch (Exception e) { return -1; }
+	}
+
+	private static RuntimeCfg currentRuntimeCfg() {
+		ParsedProxy px;
+		try {
+			px = parseProxy(proxyType, proxySpec);
+		} catch (Exception e) {
+			px = new ParsedProxy(ProxyType.OFF, "", 0, "", "");
+		}
+		return new RuntimeCfg(apiKey, customUrl, modelOverride, px);
+	}
+
+	// ==================== УНИВЕРСАЛЬНЫЙ HTTP/HTTPS-КЛИЕНТ (НАПРЯМУЮ / HTTP / SOCKS5) ====================
+
+	private static HttpResp httpRequest(RuntimeCfg cfg, String method, String urlStr,
+			Map<String, String> headers, byte[] body, Duration timeout) throws Exception {
+		if (!cfg.proxy().enabled()) {
+			HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
+			HttpRequest.Builder b = HttpRequest.newBuilder(URI.create(urlStr)).timeout(timeout);
+			if (headers != null) {
+				for (var e : headers.entrySet()) b.header(e.getKey(), e.getValue());
+			}
+			if ("GET".equalsIgnoreCase(method)) {
+				b.GET();
+			} else {
+				b.method(method, body == null ? HttpRequest.BodyPublishers.noBody() : HttpRequest.BodyPublishers.ofByteArray(body));
+			}
+			HttpResponse<String> r = http.send(b.build(), HttpResponse.BodyHandlers.ofString());
+			return new HttpResp(r.statusCode(), r.body());
+		}
+		return httpViaProxyTunnel(cfg.proxy(), method, urlStr, headers, body, timeout);
+	}
+
+	/**
+	 * Нативный HTTPS/HTTP запрос через HTTP (CONNECT + Basic Auth) или SOCKS5 (RFC 1928/1929 + remote DNS).
+	 * Не ломается из-за jdk.http.auth.tunneling.disabledSchemes и не трогает системный Authenticator!
+	 */
+	private static HttpResp httpViaProxyTunnel(ParsedProxy proxy, String method, String urlStr,
+			Map<String, String> headers, byte[] body, Duration timeout) throws Exception {
+		URI uri = URI.create(urlStr);
+		boolean https = "https".equalsIgnoreCase(uri.getScheme());
+		String targetHost = uri.getHost();
+		int targetPort = uri.getPort() > 0 ? uri.getPort() : (https ? 443 : 80);
+		int readMs = (int) Math.max(3000, timeout.toMillis());
+		int connMs = Math.min(10000, readMs);
+
+		Socket raw = new Socket();
+		Socket active = raw;
+		try {
+			raw.connect(new InetSocketAddress(proxy.host(), proxy.port()), connMs);
+			raw.setSoTimeout(readMs);
+
+			boolean plainHttpProxyForward = false;
+			if (proxy.type() == ProxyType.SOCKS5) {
+				doSocks5Handshake(raw, proxy, targetHost, targetPort);
+				if (https) active = wrapSsl(raw, targetHost, targetPort, readMs);
+			} else {
+				// HTTP-прокси
+				if (https) {
+					doHttpConnectHandshake(raw, proxy, targetHost, targetPort);
+					active = wrapSsl(raw, targetHost, targetPort, readMs);
+				} else {
+					plainHttpProxyForward = true;
+				}
+			}
+
+			String path = uri.getRawPath();
+			if (path == null || path.isEmpty()) path = "/";
+			if (uri.getRawQuery() != null && !uri.getRawQuery().isEmpty()) path += "?" + uri.getRawQuery();
+			String reqTarget = plainHttpProxyForward ? urlStr : path;
+			String hostHeader = (uri.getPort() > 0) ? (targetHost + ":" + targetPort) : targetHost;
+
+			StringBuilder reqHead = new StringBuilder(256);
+			reqHead.append(method).append(' ').append(reqTarget).append(" HTTP/1.1\r\n");
+			reqHead.append("Host: ").append(hostHeader).append("\r\n");
+			reqHead.append("User-Agent: VadimNaTrone/1.0\r\n");
+			reqHead.append("Accept: application/json\r\n");
+			reqHead.append("Accept-Encoding: identity\r\n");
+			reqHead.append("Connection: close\r\n");
+			if (plainHttpProxyForward && !proxy.user().isEmpty()) {
+				reqHead.append("Proxy-Authorization: Basic ").append(basicAuth(proxy.user(), proxy.pass())).append("\r\n");
+			}
+			if (headers != null) {
+				for (var e : headers.entrySet()) {
+					reqHead.append(e.getKey()).append(": ").append(e.getValue()).append("\r\n");
+				}
+			}
+			if (body != null) {
+				reqHead.append("Content-Length: ").append(body.length).append("\r\n");
+			}
+			reqHead.append("\r\n");
+
+			OutputStream out = active.getOutputStream();
+			out.write(reqHead.toString().getBytes(StandardCharsets.ISO_8859_1));
+			if (body != null && body.length > 0) out.write(body);
+			out.flush();
+
+			BufferedInputStream in = new BufferedInputStream(active.getInputStream(), 8192);
+			String statusLine = readAsciiLine(in);
+			if (statusLine == null || !statusLine.startsWith("HTTP/")) {
+				throw new IOException("Некорректный HTTP-ответ через прокси");
+			}
+			String[] sp = statusLine.split(" ");
+			int statusCode = sp.length >= 2 ? Integer.parseInt(sp[1].trim()) : 500;
+
+			long contentLength = -1;
+			boolean chunked = false;
+			String line;
+			while ((line = readAsciiLine(in)) != null && !line.isEmpty()) {
+				int colon = line.indexOf(':');
+				if (colon <= 0) continue;
+				String k = line.substring(0, colon).trim().toLowerCase(Locale.ROOT);
+				String v = line.substring(colon + 1).trim();
+				if (k.equals("content-length")) {
+					try { contentLength = Long.parseLong(v); } catch (Exception ignored) {}
+				} else if (k.equals("transfer-encoding") && v.toLowerCase(Locale.ROOT).contains("chunked")) {
+					chunked = true;
+				}
+			}
+
+			byte[] respBytes;
+			if (chunked) {
+				respBytes = readChunkedBody(in);
+			} else if (contentLength >= 0) {
+				respBytes = readExactBytes(in, (int) Math.min(contentLength, 8 * 1024 * 1024));
+			} else {
+				respBytes = readAllBytes(in);
+			}
+			return new HttpResp(statusCode, new String(respBytes, StandardCharsets.UTF_8));
+		} finally {
+			try { active.close(); } catch (Throwable ignored) {}
+			if (active != raw) try { raw.close(); } catch (Throwable ignored) {}
+		}
+	}
+
+	private static void doHttpConnectHandshake(Socket sock, ParsedProxy proxy, String targetHost, int targetPort) throws IOException {
+		StringBuilder sb = new StringBuilder();
+		sb.append("CONNECT ").append(targetHost).append(':').append(targetPort).append(" HTTP/1.1\r\n");
+		sb.append("Host: ").append(targetHost).append(':').append(targetPort).append("\r\n");
+		if (!proxy.user().isEmpty()) {
+			sb.append("Proxy-Authorization: Basic ").append(basicAuth(proxy.user(), proxy.pass())).append("\r\n");
+		}
+		sb.append("Proxy-Connection: Keep-Alive\r\n\r\n");
+		OutputStream out = sock.getOutputStream();
+		out.write(sb.toString().getBytes(StandardCharsets.ISO_8859_1));
+		out.flush();
+
+		InputStream in = sock.getInputStream();
+		String statusLine = readAsciiLine(in);
+		if (statusLine == null) throw new IOException("HTTP-прокси разорвал соединение (возможно, это SOCKS5?)");
+		// Дочитываем заголовки CONNECT до пустой строки
+		String h;
+		while ((h = readAsciiLine(in)) != null && !h.isEmpty()) {}
+
+		String[] sp = statusLine.split(" ");
+		int code = -1;
+		if (sp.length >= 2) {
+			try { code = Integer.parseInt(sp[1].trim()); } catch (Exception ignored) {}
+		}
+		if (code == 407) {
+			throw new IOException("Прокси отклонил логин/пароль (HTTP 407)");
+		}
+		if (code < 200 || code >= 300) {
+			throw new IOException("HTTP-прокси не открыл туннель: " + statusLine);
+		}
+	}
+
+	private static void doSocks5Handshake(Socket sock, ParsedProxy proxy, String targetHost, int targetPort) throws IOException {
+		OutputStream out = sock.getOutputStream();
+		InputStream in = sock.getInputStream();
+
+		// 1. Приветствие: версия 5 + методы (0x00 без пароля, 0x02 логин/пароль)
+		if (!proxy.user().isEmpty()) {
+			out.write(new byte[] { 0x05, 0x02, 0x00, 0x02 });
+		} else {
+			out.write(new byte[] { 0x05, 0x01, 0x00 });
+		}
+		out.flush();
+
+		byte[] greet = readExactBytes(in, 2);
+		if ((greet[0] & 0xFF) != 0x05) {
+			throw new IOException("Это не SOCKS5-прокси (попробуй переключить на HTTP)");
+		}
+		int method = greet[1] & 0xFF;
+		if (method == 0xFF) {
+			throw new IOException(proxy.user().isEmpty()
+					? "SOCKS5-прокси требует логин и пароль"
+					: "SOCKS5-прокси отклонил метод авторизации");
+		}
+		if (method == 0x02) {
+			byte[] ub = proxy.user().getBytes(StandardCharsets.UTF_8);
+			byte[] pb = proxy.pass().getBytes(StandardCharsets.UTF_8);
+			if (ub.length > 255 || pb.length > 255) throw new IOException("Слишком длинный логин/пароль прокси");
+			ByteArrayOutputStream auth = new ByteArrayOutputStream(3 + ub.length + pb.length);
+			auth.write(0x01);
+			auth.write(ub.length);
+			auth.write(ub);
+			auth.write(pb.length);
+			auth.write(pb);
+			out.write(auth.toByteArray());
+			out.flush();
+			byte[] authResp = readExactBytes(in, 2);
+			if ((authResp[1] & 0xFF) != 0x00) {
+				throw new IOException("SOCKS5-прокси отклонил логин/пароль");
+			}
+		} else if (method != 0x00) {
+			throw new IOException("SOCKS5-прокси требует неподдерживаемый метод: " + method);
+		}
+
+		// 2. CONNECT с удалённым DNS (ATYP = 0x03 — домен резолвится на стороне прокси, в обход РФ DNS!)
+		byte[] hb = targetHost.getBytes(StandardCharsets.UTF_8);
+		if (hb.length > 255) throw new IOException("Слишком длинный домен");
+		ByteArrayOutputStream conn = new ByteArrayOutputStream(7 + hb.length);
+		conn.write(0x05); // VER
+		conn.write(0x01); // CMD = CONNECT
+		conn.write(0x00); // RSV
+		conn.write(0x03); // ATYP = DOMAINNAME
+		conn.write(hb.length);
+		conn.write(hb);
+		conn.write((targetPort >> 8) & 0xFF);
+		conn.write(targetPort & 0xFF);
+		out.write(conn.toByteArray());
+		out.flush();
+
+		byte[] rep = readExactBytes(in, 4);
+		if ((rep[0] & 0xFF) != 0x05) throw new IOException("Неверный ответ SOCKS5-прокси");
+		int status = rep[1] & 0xFF;
+		if (status != 0x00) {
+			String reason = switch (status) {
+				case 0x01 -> "внутренняя ошибка прокси-сервера";
+				case 0x02 -> "запрещено правилами прокси";
+				case 0x03, 0x04 -> "сайт недоступен с этого прокси";
+				case 0x05 -> "отказ в подключении";
+				case 0x06 -> "таймаут соединения";
+				default -> "код ошибки " + status;
+			};
+			throw new IOException("SOCKS5-прокси не смог подключиться: " + reason);
+		}
+		// Дочитываем BND.ADDR + BND.PORT
+		int atyp = rep[3] & 0xFF;
+		if (atyp == 0x01) {
+			readExactBytes(in, 6);
+		} else if (atyp == 0x03) {
+			int len = in.read();
+			if (len < 0) throw new EOFException();
+			readExactBytes(in, len + 2);
+		} else if (atyp == 0x04) {
+			readExactBytes(in, 18);
+		} else {
+			throw new IOException("Неизвестный тип адреса SOCKS5: " + atyp);
+		}
+	}
+
+	private static SSLSocket wrapSsl(Socket raw, String targetHost, int targetPort, int readMs) throws IOException {
+		SSLSocketFactory sf = (SSLSocketFactory) SSLSocketFactory.getDefault();
+		SSLSocket ssl = (SSLSocket) sf.createSocket(raw, targetHost, targetPort, true);
+		ssl.setSoTimeout(readMs);
+		SSLParameters params = ssl.getSSLParameters();
+		params.setEndpointIdentificationAlgorithm("HTTPS");
+		if (!isIpLiteral(targetHost)) {
+			params.setServerNames(List.of(new SNIHostName(targetHost)));
+		}
+		ssl.setSSLParameters(params);
+		ssl.startHandshake();
+		return ssl;
+	}
+
+	private static boolean isIpLiteral(String host) {
+		return host.contains(":") || IPV4_PAT.matcher(host).matches();
+	}
+
+	private static String basicAuth(String user, String pass) {
+		return Base64.getEncoder().encodeToString((user + ":" + pass).getBytes(StandardCharsets.UTF_8));
+	}
+
+	private static String readAsciiLine(InputStream in) throws IOException {
+		ByteArrayOutputStream buf = new ByteArrayOutputStream(64);
+		int prev = -1;
+		while (true) {
+			int b = in.read();
+			if (b == -1) return buf.size() == 0 ? null : buf.toString(StandardCharsets.ISO_8859_1);
+			if (b == '\n') {
+				byte[] arr = buf.toByteArray();
+				int len = (prev == '\r' && arr.length > 0) ? arr.length - 1 : arr.length;
+				return new String(arr, 0, len, StandardCharsets.ISO_8859_1);
+			}
+			buf.write(b);
+			prev = b;
+		}
+	}
+
+	private static byte[] readExactBytes(InputStream in, int n) throws IOException {
+		byte[] buf = new byte[n];
+		int off = 0;
+		while (off < n) {
+			int r = in.read(buf, off, n - off);
+			if (r < 0) throw new EOFException("Обрыв соединения через прокси");
+			off += r;
+		}
+		return buf;
+	}
+
+	private static byte[] readAllBytes(InputStream in) throws IOException {
+		ByteArrayOutputStream out = new ByteArrayOutputStream(4096);
+		byte[] tmp = new byte[4096];
+		int r;
+		while ((r = in.read(tmp)) != -1) {
+			out.write(tmp, 0, r);
+			if (out.size() > 8 * 1024 * 1024) break;
+		}
+		return out.toByteArray();
+	}
+
+	private static byte[] readChunkedBody(InputStream in) throws IOException {
+		ByteArrayOutputStream out = new ByteArrayOutputStream(4096);
+		while (true) {
+			String sizeLine = readAsciiLine(in);
+			if (sizeLine == null) break;
+			int semi = sizeLine.indexOf(';');
+			String hex = (semi >= 0 ? sizeLine.substring(0, semi) : sizeLine).trim();
+			if (hex.isEmpty()) continue;
+			int size = Integer.parseInt(hex, 16);
+			if (size <= 0) {
+				String tr;
+				while ((tr = readAsciiLine(in)) != null && !tr.isEmpty()) {}
+				break;
+			}
+			out.writeBytes(readExactBytes(in, size));
+			readAsciiLine(in); // пропускаем CRLF после чанка
+		}
+		return out.toByteArray();
+	}
+
+	// ==================== АВТОПОДБОР МОДЕЛЕЙ GEMINI ====================
+
 	/** Запрашивает у Google актуальный список моделей для этого ключа и сортирует лучшие быстрые Flash-модели сверху. */
-	private static List<String> discoverGeminiCandidates(HttpClient http) {
+	private static List<String> discoverGeminiCandidates(RuntimeCfg cfg, boolean preferLite) {
 		Set<String> out = new LinkedHashSet<>();
 		try {
-			String listUrl = "https://generativelanguage.googleapis.com/v1beta/models?pageSize=100&key=" + apiKey;
-			HttpRequest req = HttpRequest.newBuilder(URI.create(listUrl))
-					.timeout(Duration.ofSeconds(8))
-					.GET()
-					.build();
-			HttpResponse<String> r = http.send(req, HttpResponse.BodyHandlers.ofString());
-			if (r.statusCode() == 200) {
+			String listUrl = "https://generativelanguage.googleapis.com/v1beta/models?pageSize=100&key=" + cfg.key();
+			HttpResp r = httpRequest(cfg, "GET", listUrl, null, null, Duration.ofSeconds(8));
+			if (r.status() == 200) {
 				JsonObject root = JsonParser.parseString(r.body()).getAsJsonObject();
 				if (root.has("models") && root.get("models").isJsonArray()) {
 					record Cand(String id, int score) {}
@@ -231,7 +738,6 @@ public final class Room6Judge {
 						String id = rawName.startsWith("models/") ? rawName.substring("models/".length()) : rawName;
 						String lo = id.toLowerCase(Locale.ROOT);
 						if (!lo.startsWith("gemini-")) continue;
-						// Отсекаем TTS, генерацию картинок, эмбеддинги, лайв-сессии и узкоспециализированные модели
 						if (lo.contains("tts") || lo.contains("image") || lo.contains("embedding") || lo.contains("aqa")
 								|| lo.contains("robotics") || lo.contains("computer-use") || lo.contains("live")
 								|| lo.contains("native-audio") || lo.contains("audio-dialog") || lo.contains("deep-research")
@@ -247,17 +753,17 @@ public final class Room6Judge {
 						int score = 0;
 						if (lo.contains("flash")) score += 1000;
 						else if (lo.contains("pro")) score += 500;
-						if (lo.equals("gemini-flash-latest")) score += 295;
-						else if (lo.equals("gemini-flash-lite-latest")) score += 270;
+						if (lo.equals("gemini-flash-latest")) score += preferLite ? 220 : 295;
+						else if (lo.equals("gemini-flash-lite-latest")) score += preferLite ? 380 : 270;
 						Matcher mat = GEMINI_VER.matcher(lo);
 						if (mat.find()) {
 							int maj = Integer.parseInt(mat.group(1));
 							int min = mat.group(2) != null ? Integer.parseInt(mat.group(2)) : 0;
 							score += maj * 100 + min * 10;
 						}
-						if (lo.contains("lite")) score -= 35;
+						if (lo.contains("lite")) score += preferLite ? 420 : -35;
 						if (lo.contains("preview") || lo.contains("exp")) score -= 12;
-						if (lo.matches(".*-\\d{3,4}$")) score -= 45; // стабильные алиасы лучше дат-снапшотов
+						if (lo.matches(".*-\\d{3,4}$")) score -= 45;
 						cands.add(new Cand(id, score));
 					}
 					cands.sort(Comparator.comparingInt(Cand::score).reversed());
@@ -270,118 +776,200 @@ public final class Room6Judge {
 		} catch (Throwable t) {
 			VadimNaTrone.LOG.warn("[judge] Не удалось получить список моделей Gemini: {}", t.toString());
 		}
-		// Запасные актуальные алиасы на случай, если /models не ответил
-		out.add("gemini-3-flash-preview");
-		out.add("gemini-3.1-flash-lite-preview");
-		out.add("gemini-flash-latest");
-		out.add("gemini-2.5-flash-lite");
-		out.add("gemini-3.8-flash");
-		out.add("gemini-3.5-flash-lite");
+		if (preferLite) {
+			out.add("gemini-flash-lite-latest");
+			out.add("gemini-3.1-flash-lite-preview");
+			out.add("gemini-3.5-flash-lite");
+			out.add("gemini-2.5-flash-lite");
+			out.add("gemini-flash-latest");
+		} else {
+			out.add("gemini-3-flash-preview");
+			out.add("gemini-3.1-flash-lite-preview");
+			out.add("gemini-flash-latest");
+			out.add("gemini-2.5-flash-lite");
+			out.add("gemini-3.8-flash");
+			out.add("gemini-3.5-flash-lite");
+		}
 		return new ArrayList<>(out);
 	}
 
-	private static HttpResponse<String> postGeminiModel(HttpClient http, String model, String jsonBody, Duration timeout) throws Exception {
-		String url = "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent?key=" + apiKey;
-		HttpRequest req = HttpRequest.newBuilder(URI.create(url))
-				.timeout(timeout)
-				.header("Content-Type", "application/json")
-				.POST(HttpRequest.BodyPublishers.ofString(jsonBody))
-				.build();
-		return http.send(req, HttpResponse.BodyHandlers.ofString());
+	private static HttpResp postGeminiModel(RuntimeCfg cfg, String model, String jsonBody, Duration timeout) throws Exception {
+		String url = "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent?key=" + cfg.key();
+		Map<String, String> hdr = Map.of("Content-Type", "application/json");
+		return httpRequest(cfg, "POST", url, hdr, jsonBody.getBytes(StandardCharsets.UTF_8), timeout);
 	}
 
-	private static boolean isRetryableModelStatus(int code) {
-		return code == 404 || code == 429 || code == 400 || code == 503;
+	private static boolean isRetryableModelStatus(int code, String body) {
+		if (code == 404 || code == 429 || code == 503) return true;
+		// 400 перебираем только если это не ошибка геоблока / неверного ключа!
+		if (code == 400 && body != null) {
+			String lo = body.toLowerCase(Locale.ROOT);
+			if (lo.contains("location is not supported") || lo.contains("api_key_invalid") || lo.contains("api key not valid")) {
+				return false;
+			}
+			return true;
+		}
+		return false;
 	}
+
+	private record GeminiCallResult(String body, String model) {}
 
 	/** Отправляет generateContent в Gemini с быстрым кэшем и автоперебором актуальных моделей при 404/429. */
-	private static String sendGeminiWithFallback(HttpClient http, String jsonBody, Duration timeout) throws Exception {
-		if (!modelOverride.isEmpty()) {
-			HttpResponse<String> resp = postGeminiModel(http, modelOverride, jsonBody, timeout);
-			if (resp.statusCode() == 200) return resp.body();
-			throw new RuntimeException("HTTP " + resp.statusCode() + " (" + modelOverride + "): " + shortErr(resp.body()));
+	private static GeminiCallResult sendGeminiWithFallback(RuntimeCfg cfg, String jsonBody, Duration timeout, boolean updateCache) throws Exception {
+		boolean preferLite = cfg.model().equalsIgnoreCase("lite");
+		boolean hasExplicitModel = !cfg.model().isEmpty() && !preferLite;
+
+		if (hasExplicitModel) {
+			HttpResp resp = postGeminiModel(cfg, cfg.model(), jsonBody, timeout);
+			if (resp.status() == 200) return new GeminiCallResult(resp.body(), cfg.model());
+			throw new RuntimeException(explainHttpError(resp.status(), cfg.model(), resp.body(), cfg.proxy().enabled()));
 		}
 
-		String cached = discoveredGeminiModel;
-		if (!cached.isEmpty()) {
-			HttpResponse<String> resp = postGeminiModel(http, cached, jsonBody, timeout);
-			if (resp.statusCode() == 200) return resp.body();
-			String err = "HTTP " + resp.statusCode() + " (" + cached + "): " + shortErr(resp.body());
+		String cached = preferLite ? discoveredGeminiLiteModel : discoveredGeminiModel;
+		if (updateCache && !cached.isEmpty()) {
+			HttpResp resp = postGeminiModel(cfg, cached, jsonBody, timeout);
+			if (resp.status() == 200) return new GeminiCallResult(resp.body(), cached);
+			String err = explainHttpError(resp.status(), cached, resp.body(), cfg.proxy().enabled());
 			VadimNaTrone.LOG.warn("[judge] Кэшированная модель Gemini {} не сработала: {}", cached, err);
-			if (!isRetryableModelStatus(resp.statusCode())) throw new RuntimeException(err);
-			discoveredGeminiModel = "";
+			if (!isRetryableModelStatus(resp.status(), resp.body())) throw new RuntimeException(err);
+			if (preferLite) discoveredGeminiLiteModel = "";
+			else discoveredGeminiModel = "";
 		}
 
-		List<String> cands = discoverGeminiCandidates(http);
+		List<String> cands = discoverGeminiCandidates(cfg, preferLite);
 		String lastErr = "Нет доступных моделей Gemini";
 		int tried = 0;
 		for (String model : cands) {
-			if (model.equals(cached)) continue;
+			if (updateCache && model.equals(cached)) continue;
 			if (tried >= 8) break;
 			tried++;
-			HttpResponse<String> resp = postGeminiModel(http, model, jsonBody, timeout);
-			if (resp.statusCode() == 200) {
-				discoveredGeminiModel = model;
+			HttpResp resp = postGeminiModel(cfg, model, jsonBody, timeout);
+			if (resp.status() == 200) {
+				if (updateCache) {
+					if (preferLite) discoveredGeminiLiteModel = model;
+					else discoveredGeminiModel = model;
+				}
 				VadimNaTrone.LOG.info("[judge] Gemini модель {} ответила успешно (200 OK)", model);
-				return resp.body();
+				return new GeminiCallResult(resp.body(), model);
 			}
-			lastErr = "HTTP " + resp.statusCode() + " (" + model + "): " + shortErr(resp.body());
+			lastErr = explainHttpError(resp.status(), model, resp.body(), cfg.proxy().enabled());
 			VadimNaTrone.LOG.warn("[judge] Модель Gemini {} не сработала: {}", model, lastErr);
-			if (isRetryableModelStatus(resp.statusCode())) continue;
+			if (isRetryableModelStatus(resp.status(), resp.body())) continue;
 			break;
 		}
 		throw new RuntimeException(lastErr);
 	}
 
-	/** Быстрый тест ключа и соединения прямо в Хабе (/vadimjudge test). */
+	// ==================== ПОНЯТНЫЕ РУССКИЕ СООБЩЕНИЯ ОБ ОШИБКАХ ====================
+
+	private static String explainHttpError(int code, String model, String body, boolean usingProxy) {
+		String lo = body == null ? "" : body.toLowerCase(Locale.ROOT);
+		if (lo.contains("user location is not supported") || lo.contains("location is not supported")) {
+			return usingProxy
+					? "IP этого прокси тоже заблокирован Google — нужен зарубежный прокси (EU/US)"
+					: "Google блокирует РФ IP — включи прокси выше или VPN";
+		}
+		if (lo.contains("api_key_invalid") || lo.contains("api key not valid") || code == 401) {
+			return "Неверный API-ключ — проверь, нет ли пробелов";
+		}
+		if (code == 407) {
+			return "Прокси отклонил логин/пароль (HTTP 407)";
+		}
+		if (code == 429 || lo.contains("resource_exhausted") || lo.contains("quota")) {
+			return "Закончился лимит ключа (429) — попробуй Flash Lite или подожди минуту";
+		}
+		return "HTTP " + code + " (" + model + "): " + shortErr(body);
+	}
+
+	private static String friendlyThrowable(Throwable t, boolean usingProxy) {
+		if (t instanceof IllegalArgumentException) return t.getMessage();
+		if (t instanceof SocketTimeoutException) {
+			return usingProxy
+					? "Прокси не ответил за отведённое время — проверь IP/порт и тип (HTTP/SOCKS5)"
+					: "Сервер ИИ не ответил (таймаут) — в РФ нужен VPN или прокси";
+		}
+		if (t instanceof UnknownHostException) {
+			return usingProxy
+					? "Не найден адрес прокси — проверь IP/домен прокси"
+					: "Нет соединения с сервером ИИ — проверь интернет/VPN";
+		}
+		String msg = t.getMessage();
+		if (msg == null || msg.isEmpty()) msg = t.getClass().getSimpleName();
+		String lo = msg.toLowerCase(Locale.ROOT);
+		if (usingProxy && (lo.contains("connection refused") || lo.contains("connect timed out") || lo.contains("reset"))) {
+			return "Прокси не отвечает (" + shortErr(msg) + ") — проверь IP, порт и HTTP/SOCKS5";
+		}
+		return msg;
+	}
+
+	// ==================== ТЕСТ СВЯЗИ (ИЗ ЧАТА И ИЗ ОКНА [K]) ====================
+
+	/** Быстрый тест сохранённых настроек из чата (/vadimjudge test). */
 	public static void testAsync(Consumer<String> onResult) {
-		if (!isReady()) {
-			onResult.accept("Ключ не задан! Напиши: /vadimjudge key <ключ_Groq_или_Gemini>");
+		testConfigAsync(apiKey, proxyType, proxySpec, modelOverride, true, r -> onResult.accept(r.message()));
+	}
+
+	/** Тест произвольных настроек прямо из окна [K] (можно тестить до сохранения!). */
+	public static void testConfigAsync(String key, ProxyType pType, String pSpec, String model,
+			boolean updateCache, Consumer<TestResult> onResult) {
+		String k = key == null ? "" : key.trim();
+		if (k.isEmpty()) {
+			onResult.accept(new TestResult(false, "Вставь API-ключ (Gemini AIza... или Groq gsk_...)"));
 			return;
 		}
+		String m = model == null ? "" : model.trim();
+		if (m.equalsIgnoreCase("auto") || m.equalsIgnoreCase("default")) m = "";
+		final String finalModel = m;
+
 		new Thread(() -> {
 			long t0 = System.currentTimeMillis();
+			ParsedProxy px;
 			try {
-				String prov = providerName();
-				HttpClient http = buildClient();
-				String usedModel = prov.toUpperCase();
+				px = parseProxy(pType, pSpec);
+			} catch (IllegalArgumentException e) {
+				onResult.accept(new TestResult(false, e.getMessage()));
+				return;
+			}
+			RuntimeCfg cfg = new RuntimeCfg(k, customUrl, finalModel, px);
+			try {
+				String prov = cfg.provider();
+				String usedModel;
 				if (prov.equals("gemini")) {
 					String body = "{\"contents\":[{\"parts\":[{\"text\":\"Ответь одним словом: ГОТОВ\"}]}]}";
-					sendGeminiWithFallback(http, body, Duration.ofSeconds(12));
-					usedModel = "GEMINI · " + (modelOverride.isEmpty() ? discoveredGeminiModel : modelOverride);
+					GeminiCallResult res = sendGeminiWithFallback(cfg, body, Duration.ofSeconds(14), updateCache);
+					usedModel = "GEMINI · " + res.model();
 				} else {
-					String url = !customUrl.isEmpty() ? customUrl
+					String url = !cfg.customUrl().isEmpty() ? cfg.customUrl()
 							: prov.equals("groq") ? "https://api.groq.com/openai/v1/chat/completions"
 							: "https://api.openai.com/v1/chat/completions";
-					String model = !modelOverride.isEmpty() ? modelOverride
+					String mdl = (!cfg.model().isEmpty() && !cfg.model().equalsIgnoreCase("lite")) ? cfg.model()
 							: prov.equals("groq") ? "llama-3.3-70b-versatile" : "gpt-4o-mini";
 					JsonObject root = new JsonObject();
-					root.addProperty("model", model);
+					root.addProperty("model", mdl);
 					root.addProperty("max_tokens", 16);
 					JsonArray msgs = new JsonArray();
-					JsonObject m = new JsonObject();
-					m.addProperty("role", "user");
-					m.addProperty("content", "Ответь одним словом: ГОТОВ");
-					msgs.add(m);
+					JsonObject msg = new JsonObject();
+					msg.addProperty("role", "user");
+					msg.addProperty("content", "Ответь одним словом: ГОТОВ");
+					msgs.add(msg);
 					root.add("messages", msgs);
-					HttpRequest req = HttpRequest.newBuilder(URI.create(url))
-							.timeout(Duration.ofSeconds(12))
-							.header("Authorization", "Bearer " + apiKey)
-							.header("Content-Type", "application/json")
-							.POST(HttpRequest.BodyPublishers.ofString(root.toString()))
-							.build();
-					HttpResponse<String> r = http.send(req, HttpResponse.BodyHandlers.ofString());
-					if (r.statusCode() != 200) throw new RuntimeException("HTTP " + r.statusCode() + ": " + shortErr(r.body()));
-					usedModel = prov.toUpperCase() + " · " + model;
+					Map<String, String> hdr = new LinkedHashMap<>();
+					hdr.put("Authorization", "Bearer " + cfg.key());
+					hdr.put("Content-Type", "application/json");
+					HttpResp r = httpRequest(cfg, "POST", url, hdr, root.toString().getBytes(StandardCharsets.UTF_8), Duration.ofSeconds(14));
+					if (r.status() != 200) throw new RuntimeException(explainHttpError(r.status(), mdl, r.body(), px.enabled()));
+					usedModel = prov.toUpperCase(Locale.ROOT) + " · " + mdl;
 				}
 				long ms = System.currentTimeMillis() - t0;
-				onResult.accept("ИИ-судья (" + usedModel + ") работает! Ответ за " + ms + " мс"
-						+ (proxySpec.isEmpty() ? "" : " (прокси " + proxySpec + ")"));
+				String via = px.enabled() ? ("через " + px.type().label) : "напрямую";
+				onResult.accept(new TestResult(true, "Работает! " + usedModel + " · " + ms + " мс (" + via + ")"));
 			} catch (Throwable t) {
-				onResult.accept("Ошибка ИИ-судьи (" + providerName() + "): " + t.getMessage());
+				onResult.accept(new TestResult(false, friendlyThrowable(t, px.enabled())));
 			}
 		}, "vadim-judge-test").start();
 	}
+
+	// ==================== ПРИЁМ ЗАПИСЕЙ И СУДЕЙСТВО РАУНДА ====================
 
 	/** Сервер прислал очередной чанк записи одного из 3 MC на судейство. */
 	public static synchronized void onRelay(HubPayloads.Room6JudgeRelay p) {
@@ -403,7 +991,7 @@ public final class Room6Judge {
 		if (relayClips.size() >= relayExpected && relayClips.values().stream().allMatch(PlayerClip::complete)) {
 			final int round = relayRound;
 			final String vVerse = relayVadimVerse;
-			final List<PlayerClip> clips = new java.util.ArrayList<>();
+			final List<PlayerClip> clips = new ArrayList<>();
 			for (int i = 0; i < relayExpected; i++) {
 				PlayerClip c = relayClips.get(i);
 				if (c != null) clips.add(c);
@@ -416,14 +1004,15 @@ public final class Room6Judge {
 	private static void evaluateAndReply(int round, String vadimVerse, List<PlayerClip> clips) {
 		try {
 			if (!isReady()) throw new IllegalStateException("Ключ не задан");
-			String prov = providerName();
+			RuntimeCfg cfg = currentRuntimeCfg();
+			String prov = cfg.provider();
 			String jsonText;
 			if (prov.equals("gemini")) {
-				jsonText = callGemini(vadimVerse, clips);
+				jsonText = callGemini(cfg, vadimVerse, clips);
 			} else if (prov.equals("groq")) {
-				jsonText = callGroq(vadimVerse, clips);
+				jsonText = callGroq(cfg, vadimVerse, clips);
 			} else {
-				jsonText = callCustomOpenAi(vadimVerse, clips);
+				jsonText = callCustomOpenAi(cfg, vadimVerse, clips);
 			}
 			JsonObject obj = extractJson(jsonText);
 			boolean teamWon = "team".equalsIgnoreCase(str(obj, "winner", "vadim"));
@@ -476,9 +1065,8 @@ public final class Room6Judge {
 	}
 
 	/** Groq: 1) Whisper-large-v3-turbo расшифровывает каждую запись -> 2) Llama-3.3-70b судит! */
-	private static String callGroq(String vadimVerse, List<PlayerClip> clips) throws Exception {
-		HttpClient http = buildClient();
-		List<String> texts = new java.util.ArrayList<>();
+	private static String callGroq(RuntimeCfg cfg, String vadimVerse, List<PlayerClip> clips) throws Exception {
+		List<String> texts = new ArrayList<>();
 		for (PlayerClip c : clips) {
 			byte[] adpcm = c.join();
 			if (adpcm.length < 400 || c.speech < 0.04f) {
@@ -486,11 +1074,11 @@ public final class Room6Judge {
 				continue;
 			}
 			byte[] wav = Room6Mic.adpcmToWav(adpcm, Room6Mic.RATE);
-			String txt = groqWhisper(http, wav);
+			String txt = groqWhisper(cfg, wav);
 			texts.add(txt.isEmpty() ? "[неразборчивое мычание]" : txt);
 		}
 		String prompt = buildPrompt(vadimVerse, clips, texts);
-		String model = modelOverride.isEmpty() ? "llama-3.3-70b-versatile" : modelOverride;
+		String model = (!cfg.model().isEmpty() && !cfg.model().equalsIgnoreCase("lite")) ? cfg.model() : "llama-3.3-70b-versatile";
 		JsonObject root = new JsonObject();
 		root.addProperty("model", model);
 		root.addProperty("temperature", 0.35);
@@ -504,19 +1092,17 @@ public final class Room6Judge {
 		msgs.add(m);
 		root.add("messages", msgs);
 
-		HttpRequest req = HttpRequest.newBuilder(URI.create("https://api.groq.com/openai/v1/chat/completions"))
-				.timeout(Duration.ofSeconds(12))
-				.header("Authorization", "Bearer " + apiKey)
-				.header("Content-Type", "application/json")
-				.POST(HttpRequest.BodyPublishers.ofString(root.toString()))
-				.build();
-		HttpResponse<String> resp = http.send(req, HttpResponse.BodyHandlers.ofString());
-		if (resp.statusCode() != 200) throw new RuntimeException("Groq LLM HTTP " + resp.statusCode() + ": " + shortErr(resp.body()));
+		Map<String, String> hdr = new LinkedHashMap<>();
+		hdr.put("Authorization", "Bearer " + cfg.key());
+		hdr.put("Content-Type", "application/json");
+		HttpResp resp = httpRequest(cfg, "POST", "https://api.groq.com/openai/v1/chat/completions",
+				hdr, root.toString().getBytes(StandardCharsets.UTF_8), Duration.ofSeconds(14));
+		if (resp.status() != 200) throw new RuntimeException("Groq LLM HTTP " + resp.status() + ": " + shortErr(resp.body()));
 		JsonObject j = JsonParser.parseString(resp.body()).getAsJsonObject();
 		return j.getAsJsonArray("choices").get(0).getAsJsonObject().getAsJsonObject("message").get("content").getAsString();
 	}
 
-	private static String groqWhisper(HttpClient http, byte[] wav) throws Exception {
+	private static String groqWhisper(RuntimeCfg cfg, byte[] wav) throws Exception {
 		String boundary = "----VadimRap" + System.nanoTime();
 		ByteArrayOutputStream body = new ByteArrayOutputStream();
 		body.write(("--" + boundary + "\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\nwhisper-large-v3-turbo\r\n").getBytes(StandardCharsets.UTF_8));
@@ -525,22 +1111,18 @@ public final class Room6Judge {
 		body.write(wav);
 		body.write(("\r\n--" + boundary + "--\r\n").getBytes(StandardCharsets.UTF_8));
 
-		HttpRequest req = HttpRequest.newBuilder(URI.create("https://api.groq.com/openai/v1/audio/transcriptions"))
-				.timeout(Duration.ofSeconds(10))
-				.header("Authorization", "Bearer " + apiKey)
-				.header("Content-Type", "multipart/form-data; boundary=" + boundary)
-				.POST(HttpRequest.BodyPublishers.ofByteArray(body.toByteArray()))
-				.build();
-		HttpResponse<String> resp = http.send(req, HttpResponse.BodyHandlers.ofString());
-		if (resp.statusCode() != 200) return "[ошибка распознавания]";
+		Map<String, String> hdr = new LinkedHashMap<>();
+		hdr.put("Authorization", "Bearer " + cfg.key());
+		hdr.put("Content-Type", "multipart/form-data; boundary=" + boundary);
+		HttpResp resp = httpRequest(cfg, "POST", "https://api.groq.com/openai/v1/audio/transcriptions",
+				hdr, body.toByteArray(), Duration.ofSeconds(12));
+		if (resp.status() != 200) return "[ошибка распознавания]";
 		JsonObject j = JsonParser.parseString(resp.body()).getAsJsonObject();
 		return j.has("text") ? j.get("text").getAsString().trim() : "";
 	}
 
 	/** Google Gemini: шлём все WAV-клипы игроков напрямую в актуальную модель Gemini Flash (нативно слушает голос!). */
-	private static String callGemini(String vadimVerse, List<PlayerClip> clips) throws Exception {
-		HttpClient http = buildClient();
-
+	private static String callGemini(RuntimeCfg cfg, String vadimVerse, List<PlayerClip> clips) throws Exception {
 		JsonArray parts = new JsonArray();
 		JsonObject p0 = new JsonObject();
 		p0.addProperty("text", buildPrompt(vadimVerse, clips, null) + "\nНиже приложены аудиозаписи игроков по порядку (1.." + clips.size() + "). Прослушай их!");
@@ -590,8 +1172,8 @@ public final class Room6Judge {
 		root.add("generationConfig", genCfg);
 		root.add("safetySettings", safety);
 
-		String body = sendGeminiWithFallback(http, root.toString(), Duration.ofSeconds(22));
-		return extractGeminiText(JsonParser.parseString(body).getAsJsonObject());
+		GeminiCallResult res = sendGeminiWithFallback(cfg, root.toString(), Duration.ofSeconds(22), true);
+		return extractGeminiText(JsonParser.parseString(res.body()).getAsJsonObject());
 	}
 
 	/** Безопасно вытаскивает текст из ответа Gemini (пропуская thought-блоки thinking-моделей). */
@@ -617,10 +1199,9 @@ public final class Room6Judge {
 	}
 
 	/** Любой OpenAI-совместимый шлюз (OpenRouter / ProxyAPI и т.д.). */
-	private static String callCustomOpenAi(String vadimVerse, List<PlayerClip> clips) throws Exception {
-		HttpClient http = buildClient();
-		String url = !customUrl.isEmpty() ? customUrl : "https://api.openai.com/v1/chat/completions";
-		String model = !modelOverride.isEmpty() ? modelOverride : "google/gemini-2.5-flash";
+	private static String callCustomOpenAi(RuntimeCfg cfg, String vadimVerse, List<PlayerClip> clips) throws Exception {
+		String url = !cfg.customUrl().isEmpty() ? cfg.customUrl() : "https://api.openai.com/v1/chat/completions";
+		String model = (!cfg.model().isEmpty() && !cfg.model().equalsIgnoreCase("lite")) ? cfg.model() : "google/gemini-2.5-flash";
 		JsonArray contentArr = new JsonArray();
 		JsonObject txt = new JsonObject();
 		txt.addProperty("type", "text");
@@ -647,14 +1228,12 @@ public final class Room6Judge {
 		JsonObject root = new JsonObject();
 		root.addProperty("model", model);
 		root.add("messages", msgs);
-		HttpRequest req = HttpRequest.newBuilder(URI.create(url))
-				.timeout(Duration.ofSeconds(14))
-				.header("Authorization", "Bearer " + apiKey)
-				.header("Content-Type", "application/json")
-				.POST(HttpRequest.BodyPublishers.ofString(root.toString()))
-				.build();
-		HttpResponse<String> resp = http.send(req, HttpResponse.BodyHandlers.ofString());
-		if (resp.statusCode() != 200) throw new RuntimeException("Custom HTTP " + resp.statusCode() + ": " + shortErr(resp.body()));
+
+		Map<String, String> hdr = new LinkedHashMap<>();
+		hdr.put("Authorization", "Bearer " + cfg.key());
+		hdr.put("Content-Type", "application/json");
+		HttpResp resp = httpRequest(cfg, "POST", url, hdr, root.toString().getBytes(StandardCharsets.UTF_8), Duration.ofSeconds(16));
+		if (resp.status() != 200) throw new RuntimeException("Custom HTTP " + resp.status() + ": " + shortErr(resp.body()));
 		JsonObject j = JsonParser.parseString(resp.body()).getAsJsonObject();
 		return j.getAsJsonArray("choices").get(0).getAsJsonObject().getAsJsonObject("message").get("content").getAsString();
 	}

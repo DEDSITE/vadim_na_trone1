@@ -193,7 +193,12 @@ public final class Room6BattleClient {
 
 	public static void openMicScreen() {
 		Minecraft mc = Minecraft.getInstance();
-		mc.execute(() -> mc.setScreen(new Room6MicScreen()));
+		mc.execute(() -> mc.setScreen(new Room6MicScreen(Room6MicScreen.TAB_MIC)));
+	}
+
+	public static void openJudgeScreen() {
+		Minecraft mc = Minecraft.getInstance();
+		mc.execute(() -> mc.setScreen(new Room6MicScreen(Room6MicScreen.TAB_JUDGE)));
 	}
 
 	private static void registerCommands() {
@@ -205,7 +210,7 @@ public final class Room6BattleClient {
 			}));
 
 			dispatcher.register(ClientCommandManager.literal("vadimjudge")
-					.executes(c -> { showStatus(c.getSource().getPlayer()); return 1; })
+					.executes(c -> { openJudgeScreen(); return 1; })
 					.then(ClientCommandManager.literal("status").executes(c -> { showStatus(c.getSource().getPlayer()); return 1; }))
 					.then(ClientCommandManager.literal("key").then(ClientCommandManager.argument("apiKey", StringArgumentType.greedyString()).executes(c -> {
 						Room6Judge.setApiKey(StringArgumentType.getString(c, "apiKey"));
@@ -219,9 +224,12 @@ public final class Room6BattleClient {
 						return 1;
 					}))
 					.then(ClientCommandManager.literal("proxy").then(ClientCommandManager.argument("hostPort", StringArgumentType.greedyString()).executes(c -> {
-						Room6Judge.setProxy(StringArgumentType.getString(c, "hostPort"));
-						c.getSource().sendFeedback(Component.literal("[ИИ-судья] Прокси: "
-								+ (Room6Judge.proxySpec().isEmpty() ? "выключен" : Room6Judge.proxySpec())).withStyle(ChatFormatting.AQUA));
+						String raw = StringArgumentType.getString(c, "hostPort");
+						Room6Judge.setProxy(raw);
+						String msg = (Room6Judge.proxyType() == Room6Judge.ProxyType.OFF || Room6Judge.proxySpec().isEmpty())
+								? "выключен"
+								: (Room6Judge.proxyType().label + " · " + Room6Judge.proxySpec());
+						c.getSource().sendFeedback(Component.literal("[ИИ-судья] Прокси: " + msg).withStyle(ChatFormatting.AQUA));
 						return 1;
 					})))
 					.then(ClientCommandManager.literal("url").then(ClientCommandManager.argument("endpoint", StringArgumentType.greedyString()).executes(c -> {
@@ -252,11 +260,12 @@ public final class Room6BattleClient {
 							})))
 					.then(ClientCommandManager.literal("test").executes(c -> {
 						c.getSource().sendFeedback(Component.literal("[ИИ-судья] Проверяю связь...").withStyle(ChatFormatting.YELLOW));
-						Room6Judge.testAsync(msg -> Minecraft.getInstance().execute(() -> {
-							var p = Minecraft.getInstance().player;
-							if (p != null) p.displayClientMessage(Component.literal("[ИИ-судья] " + msg)
-									.withStyle(msg.contains("работает") ? ChatFormatting.GREEN : ChatFormatting.RED), false);
-						}));
+						Room6Judge.testConfigAsync(Room6Judge.apiKey(), Room6Judge.proxyType(), Room6Judge.proxySpec(),
+								Room6Judge.modelOverride(), true, res -> Minecraft.getInstance().execute(() -> {
+									var p = Minecraft.getInstance().player;
+									if (p != null) p.displayClientMessage(Component.literal("[ИИ-судья] " + res.message())
+											.withStyle(res.ok() ? ChatFormatting.GREEN : ChatFormatting.RED), false);
+								}));
 						return 1;
 					})));
 		});
@@ -269,12 +278,16 @@ public final class Room6BattleClient {
 				+ (Room6Vosk.isReady() ? "ГОТОВ (офлайн-режим: порог 62%)"
 				: (Room6Vosk.isLoading() ? "загружается..." : "ошибка (" + Room6Vosk.error() + ")")))
 				.withStyle(Room6Vosk.isReady() ? ChatFormatting.GREEN : ChatFormatting.YELLOW), false);
-		p.displayClientMessage(Component.literal("ИИ-судья (понимает смысл и палит бред): "
-				+ (Room6Judge.isReady() ? "АКТИВЕН (" + Room6Judge.providerName().toUpperCase() + ", макс. строгость 5/5)"
-				: "не подключён — для оценки смысла/рифм задай /vadimjudge key <Groq_или_Gemini>"))
+		p.displayClientMessage(Component.literal("ИИ-судья: "
+				+ (Room6Judge.isReady() ? "АКТИВЕН (" + Room6Judge.providerName().toUpperCase() + " · " + Room6Judge.activeModelHint() + ")"
+				: "не подключён — открой [K] → ИИ-СУДЬЯ И ПРОКСИ или /vadimjudge"))
 				.withStyle(Room6Judge.isReady() ? ChatFormatting.GREEN : ChatFormatting.GOLD), false);
+		String pxStat = (Room6Judge.proxyType() == Room6Judge.ProxyType.OFF || Room6Judge.proxySpec().isEmpty())
+				? "выключен (напрямую / VPN)"
+				: (Room6Judge.proxyType().label + " · " + Room6Judge.proxySpec());
+		p.displayClientMessage(Component.literal("Прокси: " + pxStat).withStyle(ChatFormatting.AQUA), false);
 		p.displayClientMessage(Component.literal("Микрофон: " + (Room6Judge.micName().isEmpty() ? "системный по умолчанию" : Room6Judge.micName())
-				+ " · Нажать [K] для настройки и проверки").withStyle(ChatFormatting.AQUA), false);
+				+ " · Нажми [K] для настройки").withStyle(ChatFormatting.AQUA), false);
 	}
 
 	public static void onLocalLineGraded(int rNum, int tIdx, int lineIdx, int grade, String heardWord) {
