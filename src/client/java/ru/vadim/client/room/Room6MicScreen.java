@@ -199,7 +199,7 @@ public final class Room6MicScreen extends Screen {
 			g.fill(listX, ry, listX + listW, ry + ROW_H, bg);
 
 			String lbl = dev.isEmpty() ? "Системный по умолчанию" : dev;
-			if (sel) lbl = "✓ " + lbl;
+			if (sel) lbl = "> " + lbl;
 			drawFitLeft(g, sans(lbl), listX + 7, ry + 7, listW - 14, 0.85f, sel ? 0xFFFFD65A : 0xFFE5E7F5);
 		}
 

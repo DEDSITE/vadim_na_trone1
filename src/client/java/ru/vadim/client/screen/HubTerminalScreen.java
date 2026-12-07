@@ -61,7 +61,7 @@ public final class HubTerminalScreen extends Screen {
 			statusText = "Данные заполнены. Нажми «ПРОВЕРИТЬ» или «ГОТОВО».";
 		} else if (partyConnected) {
 			statusKind = 2;
-			statusText = "✓ Сигнал уже подключён другим игроком — вводить ничего не нужно.";
+			statusText = "[OK] Сигнал уже подключён другим игроком — вводить ничего не нужно.";
 		} else {
 			statusKind = 0;
 			statusText = "Вставь ключ доступа и нажми «ПРОВЕРИТЬ».";
@@ -87,7 +87,7 @@ public final class HubTerminalScreen extends Screen {
 					if (testGen != gen) return;
 					verifiedOk = res.ok();
 					statusKind = res.ok() ? 2 : 3;
-					statusText = (res.ok() ? "✓ " : "✕ ") + res.message();
+					statusText = (res.ok() ? "[OK] " : "[!] ") + res.message();
 					clickSound(res.ok() ? 1.5f : 0.7f);
 				});
 			}
@@ -101,7 +101,7 @@ public final class HubTerminalScreen extends Screen {
 				Room6Judge.parseProxy(Room6Judge.ProxyType.AUTO, px);
 			} catch (IllegalArgumentException e) {
 				statusKind = 3;
-				statusText = "✕ Неверный формат прокси (ip:порт или логин:пароль@ip:порт)";
+				statusText = "[!] Неверный формат прокси (ip:порт или логин:пароль@ip:порт)";
 				clickSound(0.7f);
 				return;
 			}
@@ -139,7 +139,7 @@ public final class HubTerminalScreen extends Screen {
 		drawFitLeft(g, sans("СЛУЖЕБНЫЙ ТЕРМИНАЛ"), px + PAD, py + 9, 175, 0.94f, 0xFFD4A44C);
 
 		boolean ok = isSignalConnected();
-		String badge = ok ? "ПОДКЛЮЧЕНО ✓" : "ОЖИДАНИЕ";
+		String badge = ok ? "ПОДКЛЮЧЕНО" : "ОЖИДАНИЕ";
 		int bw = Math.round(font.width(mono(badge)) * 0.72f) + 12;
 		int bx = px + PW - PAD - bw;
 		int by = py + 7;
@@ -169,7 +169,7 @@ public final class HubTerminalScreen extends Screen {
 		int fieldW = CW - pasteW - clrW - gap * 2;
 		drawTextField(g, x, y, fieldW, 20, keyText, "Вставь ключ сюда...", focused == FIELD_KEY, true);
 		drawSmallBtn(g, x + fieldW + gap, y, pasteW, 20, "Вставить", false, mx, my);
-		drawSmallBtn(g, x + fieldW + gap + pasteW + gap, y, clrW, 20, "✕", true, mx, my);
+		drawSmallBtn(g, x + fieldW + gap + pasteW + gap, y, clrW, 20, "X", true, mx, my);
 
 		// Поле 2: ПРОКСИ (необязательно)
 		y += 28;
@@ -179,7 +179,7 @@ public final class HubTerminalScreen extends Screen {
 		y += 12;
 		drawTextField(g, x, y, fieldW, 20, proxyText, "Оставь пустым или вставь прокси...", focused == FIELD_PROXY, false);
 		drawSmallBtn(g, x + fieldW + gap, y, pasteW, 20, "Вставить", false, mx, my);
-		drawSmallBtn(g, x + fieldW + gap + pasteW + gap, y, clrW, 20, "✕", true, mx, my);
+		drawSmallBtn(g, x + fieldW + gap + pasteW + gap, y, clrW, 20, "X", true, mx, my);
 
 		y += 23;
 		drawFitLeft(g, mono("HTTP или SOCKS5 мод определит сам — просто вставь строку."), x, y, CW, 0.68f, 0xFF8E806E);
