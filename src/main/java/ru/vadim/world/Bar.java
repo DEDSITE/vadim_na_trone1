@@ -51,6 +51,9 @@ public final class Bar {
 
 	public static final BlockPos BARMAN = new BlockPos(0, 64, -8);
 	public static final BlockPos READY_BUTTON = new BlockPos(6, 65, 2);
+	/** Служебный терминал в углу у входа (без спойлеров) — база (y=64) и экран (y=65). */
+	public static final BlockPos TERMINAL_BASE = new BlockPos(9, 64, 2);
+	public static final BlockPos TERMINAL_HEAD = new BlockPos(9, 65, 2);
 	public static final BlockPos TV = new BlockPos(0, 66, -10);
 	/** Колонки по углам зала — из них играет джаз (клиент ищет блоки SPEAKER рядом). */
 	public static final BlockPos[] SPEAKERS = {
@@ -71,6 +74,7 @@ public final class Bar {
 	public static void ensure(ServerLevel hub, boolean force) {
 		Built st = hub.getDataStorage().computeIfAbsent(Built.TYPE);
 		if (!force && st.version == VERSION) {
+			ensureTerminal(hub);
 			spawnEntities(hub, false);
 			return;
 		}
@@ -84,10 +88,17 @@ public final class Bar {
 		b.barBuilding();
 		b.barInterior();
 		b.fixShapes();
+		ensureTerminal(hub);
 		spawnEntities(hub, true);
 		st.version = VERSION;
 		st.setDirty();
 		VadimNaTrone.LOG.info("Хаб (бар «Трон» и квартал) построен за {} мс", System.currentTimeMillis() - t0);
+	}
+
+	/** Ставит тумбу «Служебного терминала» в правом углу у входа (работает и на старых сохранениях!). */
+	public static void ensureTerminal(ServerLevel hub) {
+		hub.setBlock(TERMINAL_BASE, Blocks.LODESTONE.defaultBlockState(), Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE);
+		hub.setBlock(TERMINAL_HEAD, Blocks.CHISELED_POLISHED_BLACKSTONE.defaultBlockState(), Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE);
 	}
 
 	// ======================================================================= блоки

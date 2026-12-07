@@ -17,6 +17,14 @@ public final class HubPayloads {
 		@Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
 	}
 
+	/** Хаб: открыть Служебный терминал (без спойлеров; partyConnected = сигнал уже активен у кого-то в пати). */
+	public record OpenHubTerminal(boolean partyConnected) implements CustomPacketPayload {
+		public static final Type<OpenHubTerminal> TYPE = new Type<>(VadimNaTrone.id("open_hub_terminal"));
+		public static final StreamCodec<RegistryFriendlyByteBuf, OpenHubTerminal> CODEC =
+				StreamCodec.composite(ByteBufCodecs.BOOL, OpenHubTerminal::partyConnected, OpenHubTerminal::new);
+		@Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+	}
+
 	/** Снять кадр для главного меню (клиент прячет интерфейс и делает скриншот). */
 	public record MenuShot() implements CustomPacketPayload {
 		public static final Type<MenuShot> TYPE = new Type<>(VadimNaTrone.id("menu_shot"));

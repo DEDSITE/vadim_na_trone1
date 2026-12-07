@@ -58,6 +58,7 @@ import java.util.regex.Pattern;
 public final class Room6Judge {
 	public enum ProxyType {
 		OFF("off", "Выкл"),
+		AUTO("auto", "Авто"),
 		HTTP("http", "HTTP"),
 		SOCKS5("socks5", "SOCKS5");
 
@@ -68,6 +69,7 @@ public final class Room6Judge {
 		public static ProxyType parse(String s) {
 			if (s == null) return OFF;
 			String t = s.trim().toLowerCase(Locale.ROOT);
+			if (t.equals("auto")) return AUTO;
 			if (t.equals("http") || t.equals("https")) return HTTP;
 			if (t.equals("socks5") || t.equals("socks") || t.equals("socks5h")) return SOCKS5;
 			return OFF;
@@ -105,6 +107,7 @@ public final class Room6Judge {
 	private static String micName = "";
 	private static volatile String discoveredGeminiModel = "";
 	private static volatile String discoveredGeminiLiteModel = "";
+	private static volatile ProxyType detectedAutoProxyType = null;
 
 	// Буфер входящих от сервера записей раунда для судейства
 	private static int relayRound = -1;
@@ -146,8 +149,8 @@ public final class Room6Judge {
 				proxyType = ProxyType.parse(ptRaw);
 			} else if (!proxySpec.isEmpty()) {
 				// Обратная совместимость со старым конфигом без proxy_type
-				String lo = proxySpec.toLowerCase(Locale.ROOT);
-				proxyType = (lo.startsWith("socks")) ? ProxyType.SOCKS5 : ProxyType.HTTP;
+				ProxyType det = detectSchemeType(proxySpec);
+				proxyType = det != null ? det : ProxyType.AUTO;
 			} else {
 				proxyType = ProxyType.OFF;
 			}
@@ -229,11 +232,28 @@ public final class Room6Judge {
 			proxySpec = "";
 		} else {
 			ProxyType detected = detectSchemeType(raw);
-			proxyType = detected != null ? detected : ProxyType.HTTP;
+			proxyType = detected != null ? detected : ProxyType.AUTO;
 			proxySpec = stripScheme(raw);
 		}
 		clearModelCache();
 		save();
+	}
+
+	/** Сохранение из Служебного терминала в Хабе (всего 2 поля: ключ + необязательный прокси с автодетектом). */
+	public static void saveHubTerminal(String key, String proxyRaw) {
+		apiKey = key == null ? "" : key.trim();
+		String rawP = proxyRaw == null ? "" : proxyRaw.trim();
+		if (rawP.isEmpty() || rawP.equalsIgnoreCase("off") || rawP.equalsIgnoreCase("none")) {
+			proxyType = ProxyType.OFF;
+			proxySpec = "";
+		} else {
+			ProxyType det = detectSchemeType(rawP);
+			proxyType = det != null ? det : ProxyType.AUTO;
+			proxySpec = stripScheme(rawP);
+		}
+		clearModelCache();
+		save();
+		announceToServer();
 	}
 
 	public static void setProxy(ProxyType type, String spec) {
@@ -279,6 +299,7 @@ public final class Room6Judge {
 	private static void clearModelCache() {
 		discoveredGeminiModel = "";
 		discoveredGeminiLiteModel = "";
+		detectedAutoProxyType = null;
 	}
 
 	public static void announceToServer() {
@@ -420,9 +441,40 @@ public final class Room6Judge {
 
 	/**
 	 * Нативный HTTPS/HTTP запрос через HTTP (CONNECT + Basic Auth) или SOCKS5 (RFC 1928/1929 + remote DNS).
-	 * Не ломается из-за jdk.http.auth.tunneling.disabledSchemes и не трогает системный Authenticator!
+	 * В режиме AUTO сам пробует HTTP и SOCKS5, запоминая рабочий протокол!
 	 */
 	private static HttpResp httpViaProxyTunnel(ParsedProxy proxy, String method, String urlStr,
+			Map<String, String> headers, byte[] body, Duration timeout) throws Exception {
+		if (proxy.type() == ProxyType.AUTO) {
+			ProxyType first = (detectedAutoProxyType == ProxyType.SOCKS5) ? ProxyType.SOCKS5 : ProxyType.HTTP;
+			ProxyType second = (first == ProxyType.HTTP) ? ProxyType.SOCKS5 : ProxyType.HTTP;
+			try {
+				HttpResp r = httpViaSingleProxy(
+						new ParsedProxy(first, proxy.host(), proxy.port(), proxy.user(), proxy.pass()),
+						method, urlStr, headers, body, timeout);
+				detectedAutoProxyType = first;
+				return r;
+			} catch (IOException firstErr) {
+				String m = firstErr.getMessage() == null ? "" : firstErr.getMessage();
+				// Если прокси ответил именно 407 или «отклонил логин/пароль» — протокол угадан верно, дело в пароле
+				if (m.contains("407") || m.contains("отклонил логин/пароль")) throw firstErr;
+				try {
+					HttpResp r = httpViaSingleProxy(
+							new ParsedProxy(second, proxy.host(), proxy.port(), proxy.user(), proxy.pass()),
+							method, urlStr, headers, body, timeout);
+					detectedAutoProxyType = second;
+					return r;
+				} catch (Exception secondErr) {
+					String m2 = secondErr.getMessage() == null ? "" : secondErr.getMessage();
+					if (m2.contains("407") || m2.contains("отклонил логин/пароль")) throw secondErr;
+					throw firstErr;
+				}
+			}
+		}
+		return httpViaSingleProxy(proxy, method, urlStr, headers, body, timeout);
+	}
+
+	private static HttpResp httpViaSingleProxy(ParsedProxy proxy, String method, String urlStr,
 			Map<String, String> headers, byte[] body, Duration timeout) throws Exception {
 		URI uri = URI.create(urlStr);
 		boolean https = "https".equalsIgnoreCase(uri.getScheme());
@@ -907,6 +959,43 @@ public final class Room6Judge {
 	/** Быстрый тест сохранённых настроек из чата (/vadimjudge test). */
 	public static void testAsync(Consumer<String> onResult) {
 		testConfigAsync(apiKey, proxyType, proxySpec, modelOverride, true, r -> onResult.accept(r.message()));
+	}
+
+	/** Проверка связи из Служебного терминала в Хабе — абсолютно без спойлеров о Комнате 6 / ИИ / баттле! */
+	public static void testHubTerminalAsync(String key, String proxyRaw, Consumer<TestResult> onResult) {
+		String k = key == null ? "" : key.trim();
+		if (k.isEmpty()) {
+			onResult.accept(new TestResult(false, "Сначала вставь ключ доступа."));
+			return;
+		}
+		String p = proxyRaw == null ? "" : proxyRaw.trim();
+		ProxyType pt = p.isEmpty() ? ProxyType.OFF : (detectSchemeType(p) != null ? detectSchemeType(p) : ProxyType.AUTO);
+		long t0 = System.currentTimeMillis();
+		testConfigAsync(k, pt, p, "", true, res -> {
+			if (res.ok()) {
+				long ms = System.currentTimeMillis() - t0;
+				onResult.accept(new TestResult(true, "Сигнал подключён! (" + ms + " мс) Можно жать «ГОТОВО»."));
+			} else {
+				onResult.accept(new TestResult(false, sanitizeSpoilerFreeError(res.message(), pt != ProxyType.OFF)));
+			}
+		});
+	}
+
+	private static String sanitizeSpoilerFreeError(String raw, boolean usingProxy) {
+		String lo = raw == null ? "" : raw.toLowerCase(Locale.ROOT);
+		if (lo.contains("формат прокси")) return "Неверный формат прокси (ip:порт или логин:пароль@ip:порт)";
+		if (lo.contains("407") || lo.contains("логин/пароль") || lo.contains("логин и пароль")) {
+			return "Прокси отклонил логин или пароль — проверь строку.";
+		}
+		if (lo.contains("рф") || lo.contains("location") || lo.contains("зарубежн") || lo.contains("заблокир")) {
+			return usingProxy
+					? "IP этого прокси не подходит — нужен зарубежный прокси."
+					: "Нужен VPN или прокси (сервер недоступен из РФ).";
+		}
+		if (lo.contains("ключ") || lo.contains("401")) return "Неверный ключ доступа — проверь, нет ли пробелов.";
+		if (lo.contains("429") || lo.contains("лимит")) return "Лимит ключа временно исчерпан — попробуй через минуту.";
+		if (usingProxy) return "Прокси не отвечает — проверь адрес и порт.";
+		return "Нет связи — включи VPN или вставь прокси.";
 	}
 
 	/** Тест произвольных настроек прямо из окна [K] (можно тестить до сохранения!). */

@@ -159,6 +159,8 @@ public class VadimNaTroneClient implements ClientModInitializer {
 		HudRenderCallback.EVENT.register(ru.vadim.client.room.Room6BattleClient::render);
 
 		ClientPlayNetworking.registerGlobalReceiver(HubPayloads.Countdown.TYPE, (p, ctx) -> Countdown.show(p.n()));
+		ClientPlayNetworking.registerGlobalReceiver(HubPayloads.OpenHubTerminal.TYPE,
+				(p, ctx) -> ctx.client().setScreen(new ru.vadim.client.screen.HubTerminalScreen(p.partyConnected())));
 		HudRenderCallback.EVENT.register(Countdown::render);
 		VadimNaTrone.LOG.info("Клиент Вадима готов.");
 	}

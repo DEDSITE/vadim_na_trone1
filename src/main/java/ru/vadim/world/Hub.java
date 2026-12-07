@@ -47,7 +47,11 @@ public final class Hub {
 	private static int countdown = -1;
 	private static Display.TextDisplay readyLabel;
 	private static String lastLabel = "";
+	private static Display.TextDisplay terminalLabel;
+	private static Display.TextDisplay terminalScreen;
+	private static int lastTerminalState = -1;
 	private static final java.util.Map<UUID, Long> lastPress = new java.util.HashMap<>();
+	private static final java.util.Map<UUID, Long> lastTermPress = new java.util.HashMap<>();
 
 	private Hub() {}
 
@@ -90,6 +94,7 @@ public final class Hub {
 			}
 			if (level.dimension() != Places.HUB) return;
 			if (e.getTags().contains("vadim_ready") && e != readyLabel) e.discard();
+			else if (e.getTags().contains("vadim_hub_terminal") && e != terminalLabel && e != terminalScreen) e.discard();
 			else if (e.getTags().contains(Bar.TAG) && !e.getTags().contains(Bar.versionTag())) e.discard();
 			else if (e instanceof net.minecraft.world.entity.decoration.painting.Painting) e.setInvulnerable(true);   // Тимофея не сломать
 		});
@@ -120,6 +125,16 @@ public final class Hub {
 					return InteractionResult.PASS;
 			}
 			if (level.dimension() == Places.ROOMS && !player.isCreative()) return Room3.useBlock(player, level, hand, hit);
+			if (level.dimension() == Places.HUB) {
+				BlockPos hp = hit.getBlockPos();
+				if (hp.equals(Bar.TERMINAL_BASE) || hp.equals(Bar.TERMINAL_HEAD)) {
+					if (hand != net.minecraft.world.InteractionHand.MAIN_HAND) return InteractionResult.PASS;
+					if (!level.isClientSide() && player instanceof ServerPlayer sp) {
+						openTerminal(sp, hp);
+					}
+					return InteractionResult.SUCCESS;
+				}
+			}
 			if (level.dimension() != Places.HUB || player.isCreative()) return InteractionResult.PASS;
 			BlockState s = level.getBlockState(hit.getBlockPos());
 			if (s.is(ModBlocks.READY)) return InteractionResult.PASS;
@@ -151,6 +166,7 @@ public final class Hub {
 		for (int cx = -6; cx <= 5; cx++) for (int cz = -1; cz <= 1; cz++) hub.setChunkForced(cx, cz, true);
 		Bar.ensure(hub, false);
 		spawnReadyLabel(hub);
+		spawnTerminalDisplays(hub);
 		ServerLevel zavod = Places.zavod(server);
 		if (zavod != null) Zavod.ensure(zavod, false);
 		ServerLevel rooms = Places.rooms(server);
@@ -167,6 +183,57 @@ public final class Hub {
 		ServerLevel hub = Places.hub(server);
 		Bar.ensure(hub, true);
 		spawnReadyLabel(hub);
+		spawnTerminalDisplays(hub);
+	}
+
+	private static void spawnTerminalDisplays(ServerLevel hub) {
+		List<Entity> old = new ArrayList<>();
+		for (Entity e : hub.getAllEntities()) if (e.getTags().contains("vadim_hub_terminal")) old.add(e);
+		old.forEach(Entity::discard);
+
+		BlockPos h = Bar.TERMINAL_HEAD;
+
+		// Верхняя табличка над тумбой (лицом на запад — внутрь бара)
+		Display.TextDisplay top = EntityType.TEXT_DISPLAY.create(hub, EntitySpawnReason.TRIGGERED);
+		if (top != null) {
+			top.setPos(h.getX() + 0.15, h.getY() + 1.18, h.getZ() + 0.5);
+			top.setYRot(90f); // facing WEST
+			top.addTag("vadim_hub_terminal");
+			top.setTransformation(new Transformation(null, null, new Vector3f(0.42f, 0.42f, 0.42f), null));
+			top.setBillboardConstraints(Display.BillboardConstraints.FIXED);
+			top.setBackgroundColor(0x88000000);
+			top.setBrightnessOverride(Brightness.FULL_BRIGHT);
+			top.setViewRange(0.55f);
+			terminalLabel = top;
+			hub.addFreshEntity(top);
+		}
+
+		// Мини-экран прямо на передней (западной) грани блока-головы терминала
+		Display.TextDisplay scr = EntityType.TEXT_DISPLAY.create(hub, EntitySpawnReason.TRIGGERED);
+		if (scr != null) {
+			scr.setPos(h.getX() - 0.02, h.getY() + 0.36, h.getZ() + 0.5);
+			scr.setYRot(90f); // facing WEST
+			scr.addTag("vadim_hub_terminal");
+			scr.setTransformation(new Transformation(null, null, new Vector3f(0.55f, 0.55f, 0.55f), null));
+			scr.setBillboardConstraints(Display.BillboardConstraints.FIXED);
+			scr.setBackgroundColor(0xEE0B1612);
+			scr.setBrightnessOverride(Brightness.FULL_BRIGHT);
+			scr.setViewRange(0.55f);
+			terminalScreen = scr;
+			hub.addFreshEntity(scr);
+		}
+		lastTerminalState = -1;
+	}
+
+	private static void openTerminal(ServerPlayer p, BlockPos pos) {
+		long now = p.level().getGameTime();
+		Long last = lastTermPress.put(p.getUUID(), now);
+		if (last != null && now - last < 8) return;
+		ServerLevel l = (ServerLevel) p.level();
+		l.playSound(null, pos, SoundEvents.STONE_BUTTON_CLICK_ON, SoundSource.BLOCKS, 0.65f, 1.35f);
+		if (ServerPlayNetworking.canSend(p, HubPayloads.OpenHubTerminal.TYPE)) {
+			ServerPlayNetworking.send(p, new HubPayloads.OpenHubTerminal(Room6Battle.hasOnlineJudge(l.getServer())));
+		}
 	}
 
 	private static void spawnReadyLabel(ServerLevel hub) {
@@ -281,6 +348,23 @@ public final class Hub {
 		News.tick(server);
 		Zavod.tick(server);
 		ZavodDoor.tick(server);
+		if (server.getTickCount() % 10 == 0 && (terminalLabel != null || terminalScreen != null)) {
+			int st = Room6Battle.hasOnlineJudge(server) ? 1 : 0;
+			if (st != lastTerminalState) {
+				lastTerminalState = st;
+				if (terminalLabel != null && !terminalLabel.isRemoved()) {
+					terminalLabel.setText(Component.literal("СЛУЖЕБНЫЙ ТЕРМИНАЛ\n").withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD)
+							.append(st == 1
+									? Component.literal("СИГНАЛ ПОДКЛЮЧЁН ✓").withStyle(ChatFormatting.GREEN, ChatFormatting.BOLD)
+									: Component.literal("[ПКМ] · ОЖИДАНИЕ").withStyle(ChatFormatting.YELLOW)));
+				}
+				if (terminalScreen != null && !terminalScreen.isRemoved()) {
+					terminalScreen.setText(st == 1
+							? Component.literal("  OK ✓  ").withStyle(ChatFormatting.GREEN, ChatFormatting.BOLD)
+							: Component.literal("  ...  ").withStyle(ChatFormatting.YELLOW, ChatFormatting.BOLD));
+				}
+			}
+		}
 		if (readyLabel == null || server.getTickCount() % 5 != 0) return;
 		String s = countdown >= 0 ? "c" + (countdown / 20 + 1) : ready.size() + "/" + total;
 		if (s.equals(lastLabel)) return;

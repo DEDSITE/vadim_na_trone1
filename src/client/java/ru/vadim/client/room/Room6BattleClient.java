@@ -193,12 +193,12 @@ public final class Room6BattleClient {
 
 	public static void openMicScreen() {
 		Minecraft mc = Minecraft.getInstance();
-		mc.execute(() -> mc.setScreen(new Room6MicScreen(Room6MicScreen.TAB_MIC)));
+		mc.execute(() -> mc.setScreen(new Room6MicScreen()));
 	}
 
 	public static void openJudgeScreen() {
 		Minecraft mc = Minecraft.getInstance();
-		mc.execute(() -> mc.setScreen(new Room6MicScreen(Room6MicScreen.TAB_JUDGE)));
+		mc.execute(() -> mc.setScreen(new ru.vadim.client.screen.HubTerminalScreen(judgeOnline)));
 	}
 
 	private static void registerCommands() {
@@ -280,7 +280,7 @@ public final class Room6BattleClient {
 				.withStyle(Room6Vosk.isReady() ? ChatFormatting.GREEN : ChatFormatting.YELLOW), false);
 		p.displayClientMessage(Component.literal("ИИ-судья: "
 				+ (Room6Judge.isReady() ? "АКТИВЕН (" + Room6Judge.providerName().toUpperCase() + " · " + Room6Judge.activeModelHint() + ")"
-				: "не подключён — открой [K] → ИИ-СУДЬЯ И ПРОКСИ или /vadimjudge"))
+				: "не подключён — настрой Служебный терминал в Хабе или /vadimjudge"))
 				.withStyle(Room6Judge.isReady() ? ChatFormatting.GREEN : ChatFormatting.GOLD), false);
 		String pxStat = (Room6Judge.proxyType() == Room6Judge.ProxyType.OFF || Room6Judge.proxySpec().isEmpty())
 				? "выключен (напрямую / VPN)"
