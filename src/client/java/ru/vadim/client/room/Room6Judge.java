@@ -20,6 +20,8 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
+import java.net.Proxy;
+import java.net.ProxySelector;
 import java.net.Socket;
 import java.net.SocketTimeoutException;
 import java.net.URI;
@@ -98,6 +100,10 @@ public final class Room6Judge {
 	private static final Path CONFIG_PATH = FabricLoader.getInstance().getConfigDir().resolve("vadim-judge.properties");
 	private static final Pattern GEMINI_VER = Pattern.compile("gemini-(\\d+)(?:\\.(\\d+))?");
 	private static final Pattern IPV4_PAT = Pattern.compile("^\\d{1,3}(?:\\.\\d{1,3}){3}$");
+
+	static {
+		try { System.setProperty("java.net.useSystemProxies", "true"); } catch (Throwable ignored) {}
+	}
 
 	private static String apiKey = "";
 	private static String customUrl = "";
@@ -422,21 +428,43 @@ public final class Room6Judge {
 
 	private static HttpResp httpRequest(RuntimeCfg cfg, String method, String urlStr,
 			Map<String, String> headers, byte[] body, Duration timeout) throws Exception {
-		if (!cfg.proxy().enabled()) {
-			HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
-			HttpRequest.Builder b = HttpRequest.newBuilder(URI.create(urlStr)).timeout(timeout);
-			if (headers != null) {
-				for (var e : headers.entrySet()) b.header(e.getKey(), e.getValue());
-			}
-			if ("GET".equalsIgnoreCase(method)) {
-				b.GET();
-			} else {
-				b.method(method, body == null ? HttpRequest.BodyPublishers.noBody() : HttpRequest.BodyPublishers.ofByteArray(body));
-			}
-			HttpResponse<String> r = http.send(b.build(), HttpResponse.BodyHandlers.ofString());
-			return new HttpResp(r.statusCode(), r.body());
+		if (cfg.proxy().enabled()) {
+			return httpViaProxyTunnel(cfg.proxy(), method, urlStr, headers, body, timeout);
 		}
-		return httpViaProxyTunnel(cfg.proxy(), method, urlStr, headers, body, timeout);
+		// Если ручной прокси выключен — проверяем, не включён ли Системный прокси ОС (например, Koala Clash без TUN)!
+		ParsedProxy sysProxy = detectSystemProxy(urlStr);
+		if (sysProxy != null) {
+			return httpViaProxyTunnel(sysProxy, method, urlStr, headers, body, timeout);
+		}
+		HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
+		HttpRequest.Builder b = HttpRequest.newBuilder(URI.create(urlStr)).timeout(timeout);
+		if (headers != null) {
+			for (var e : headers.entrySet()) b.header(e.getKey(), e.getValue());
+		}
+		if ("GET".equalsIgnoreCase(method)) {
+			b.GET();
+		} else {
+			b.method(method, body == null ? HttpRequest.BodyPublishers.noBody() : HttpRequest.BodyPublishers.ofByteArray(body));
+		}
+		HttpResponse<String> r = http.send(b.build(), HttpResponse.BodyHandlers.ofString());
+		return new HttpResp(r.statusCode(), r.body());
+	}
+
+	private static ParsedProxy detectSystemProxy(String urlStr) {
+		try {
+			ProxySelector ps = ProxySelector.getDefault();
+			if (ps == null) return null;
+			List<Proxy> proxies = ps.select(URI.create(urlStr));
+			if (proxies == null) return null;
+			for (Proxy p : proxies) {
+				if (p == null || p.type() == Proxy.Type.DIRECT) continue;
+				if (p.address() instanceof InetSocketAddress isa && isa.getPort() > 0) {
+					ProxyType pt = (p.type() == Proxy.Type.SOCKS) ? ProxyType.SOCKS5 : ProxyType.HTTP;
+					return new ParsedProxy(pt, isa.getHostString(), isa.getPort(), "", "");
+				}
+			}
+		} catch (Throwable ignored) {}
+		return null;
 	}
 
 	/**
@@ -794,7 +822,7 @@ public final class Room6Judge {
 								|| lo.contains("robotics") || lo.contains("computer-use") || lo.contains("live")
 								|| lo.contains("native-audio") || lo.contains("audio-dialog") || lo.contains("deep-research")
 								|| lo.contains("customtools") || lo.contains("thinking") || lo.contains("learnlm")
-								|| lo.contains("gemma")) continue;
+								|| lo.contains("omni") || lo.contains("transcribe") || lo.contains("gemma")) continue;
 						boolean supportsGen = false;
 						if (m.has("supportedGenerationMethods") && m.get("supportedGenerationMethods").isJsonArray()) {
 							for (var gm : m.getAsJsonArray("supportedGenerationMethods")) {
@@ -805,16 +833,20 @@ public final class Room6Judge {
 						int score = 0;
 						if (lo.contains("flash")) score += 1000;
 						else if (lo.contains("pro")) score += 500;
-						if (lo.equals("gemini-flash-latest")) score += preferLite ? 220 : 295;
-						else if (lo.equals("gemini-flash-lite-latest")) score += preferLite ? 380 : 270;
+						// Проверенные стабильные быстрые Flash-модели на бесплатном и платном тарифе — в приоритете!
+						if (lo.equals("gemini-3.6-flash")) score += 460;
+						else if (lo.equals("gemini-3.5-flash")) score += 450;
+						else if (lo.equals("gemini-flash-lite-latest")) score += preferLite ? 490 : 410;
+						else if (lo.equals("gemini-3.5-flash-lite")) score += preferLite ? 480 : 400;
+						else if (lo.equals("gemini-flash-latest")) score += preferLite ? 220 : 320;
 						Matcher mat = GEMINI_VER.matcher(lo);
 						if (mat.find()) {
 							int maj = Integer.parseInt(mat.group(1));
 							int min = mat.group(2) != null ? Integer.parseInt(mat.group(2)) : 0;
 							score += maj * 100 + min * 10;
 						}
-						if (lo.contains("lite")) score += preferLite ? 420 : -35;
-						if (lo.contains("preview") || lo.contains("exp")) score -= 12;
+						if (lo.contains("lite")) score += preferLite ? 420 : -20;
+						if (lo.contains("preview") || lo.contains("exp")) score -= 35;
 						if (lo.matches(".*-\\d{3,4}$")) score -= 45;
 						cands.add(new Cand(id, score));
 					}
@@ -830,17 +862,18 @@ public final class Room6Judge {
 		}
 		if (preferLite) {
 			out.add("gemini-flash-lite-latest");
-			out.add("gemini-3.1-flash-lite-preview");
 			out.add("gemini-3.5-flash-lite");
-			out.add("gemini-2.5-flash-lite");
+			out.add("gemini-3.6-flash");
+			out.add("gemini-3.5-flash");
 			out.add("gemini-flash-latest");
 		} else {
-			out.add("gemini-3-flash-preview");
-			out.add("gemini-3.1-flash-lite-preview");
-			out.add("gemini-flash-latest");
-			out.add("gemini-2.5-flash-lite");
-			out.add("gemini-3.8-flash");
+			out.add("gemini-3.6-flash");
+			out.add("gemini-3.5-flash");
+			out.add("gemini-flash-lite-latest");
 			out.add("gemini-3.5-flash-lite");
+			out.add("gemini-3.8-flash");
+			out.add("gemini-3.7-flash");
+			out.add("gemini-flash-latest");
 		}
 		return new ArrayList<>(out);
 	}
@@ -879,35 +912,60 @@ public final class Room6Judge {
 
 		String cached = preferLite ? discoveredGeminiLiteModel : discoveredGeminiModel;
 		if (updateCache && !cached.isEmpty()) {
-			HttpResp resp = postGeminiModel(cfg, cached, jsonBody, timeout);
-			if (resp.status() == 200) return new GeminiCallResult(resp.body(), cached);
-			String err = explainHttpError(resp.status(), cached, resp.body(), cfg.proxy().enabled());
-			VadimNaTrone.LOG.warn("[judge] Кэшированная модель Gemini {} не сработала: {}", cached, err);
-			if (!isRetryableModelStatus(resp.status(), resp.body())) throw new RuntimeException(err);
+			try {
+				HttpResp resp = postGeminiModel(cfg, cached, jsonBody, timeout);
+				if (resp.status() == 200) return new GeminiCallResult(resp.body(), cached);
+				String err = explainHttpError(resp.status(), cached, resp.body(), cfg.proxy().enabled());
+				VadimNaTrone.LOG.warn("[judge] Кэшированная модель Gemini {} не сработала: {}", cached, err);
+				if (!isRetryableModelStatus(resp.status(), resp.body())) throw new RuntimeException(err);
+			} catch (RuntimeException re) {
+				throw re;
+			} catch (Exception netEx) {
+				VadimNaTrone.LOG.warn("[judge] Сетевой сбой кэшированной модели {}: {}", cached, netEx.toString());
+			}
 			if (preferLite) discoveredGeminiLiteModel = "";
 			else discoveredGeminiModel = "";
 		}
 
 		List<String> cands = discoverGeminiCandidates(cfg, preferLite);
 		String lastErr = "Нет доступных моделей Gemini";
-		int tried = 0;
-		for (String model : cands) {
-			if (updateCache && model.equals(cached)) continue;
-			if (tried >= 8) break;
-			tried++;
-			HttpResp resp = postGeminiModel(cfg, model, jsonBody, timeout);
-			if (resp.status() == 200) {
-				if (updateCache) {
-					if (preferLite) discoveredGeminiLiteModel = model;
-					else discoveredGeminiModel = model;
-				}
-				VadimNaTrone.LOG.info("[judge] Gemini модель {} ответила успешно (200 OK)", model);
-				return new GeminiCallResult(resp.body(), model);
+		boolean saw503 = false;
+		// Делаем до 2 проходов по лучшим моделям (на бесплатном тарифе Gemini временные 503 часто проходят со 2-й попытки!)
+		for (int pass = 0; pass < 2; pass++) {
+			if (pass == 1) {
+				if (!saw503) break;
+				try { Thread.sleep(450L); } catch (InterruptedException ignored) {}
 			}
-			lastErr = explainHttpError(resp.status(), model, resp.body(), cfg.proxy().enabled());
-			VadimNaTrone.LOG.warn("[judge] Модель Gemini {} не сработала: {}", model, lastErr);
-			if (isRetryableModelStatus(resp.status(), resp.body())) continue;
-			break;
+			int limit = (pass == 0) ? Math.min(7, cands.size()) : Math.min(4, cands.size());
+			for (int i = 0; i < limit; i++) {
+				String model = cands.get(i);
+				if (pass == 0 && updateCache && model.equals(cached)) continue;
+				try {
+					HttpResp resp = postGeminiModel(cfg, model, jsonBody, timeout);
+					if (resp.status() == 200) {
+						if (updateCache) {
+							if (preferLite) discoveredGeminiLiteModel = model;
+							else discoveredGeminiModel = model;
+						}
+						VadimNaTrone.LOG.info("[judge] Gemini модель {} ответила успешно (200 OK)", model);
+						return new GeminiCallResult(resp.body(), model);
+					}
+					if (resp.status() == 503) saw503 = true;
+					lastErr = explainHttpError(resp.status(), model, resp.body(), cfg.proxy().enabled());
+					VadimNaTrone.LOG.warn("[judge] Модель Gemini {} не сработала: {}", model, lastErr);
+					if (isRetryableModelStatus(resp.status(), resp.body())) continue;
+					throw new RuntimeException(lastErr);
+				} catch (RuntimeException re) {
+					throw re;
+				} catch (Exception netEx) {
+					// Один таймаут/сброс TLS на конкретной модели НЕ убивает перебор остальных!
+					lastErr = friendlyThrowable(netEx, cfg.proxy().enabled());
+					VadimNaTrone.LOG.warn("[judge] Сетевой сбой модели Gemini {}: {}", model, lastErr);
+				}
+			}
+		}
+		if (saw503) {
+			throw new RuntimeException("HTTP 503 (перегрузка серверов Google на бесплатном ключе) — попробуй ещё раз через пару секунд!");
 		}
 		throw new RuntimeException(lastErr);
 	}
@@ -987,13 +1045,16 @@ public final class Room6Judge {
 		if (lo.contains("407") || lo.contains("логин/пароль") || lo.contains("логин и пароль")) {
 			return "Прокси отклонил логин или пароль — проверь строку.";
 		}
+		if (lo.contains("503") || lo.contains("перегрузк") || lo.contains("high demand") || lo.contains("unavailable")) {
+			return "Ключ и VPN работают, но сервер перегружен (503) — нажми ещё раз!";
+		}
 		if (lo.contains("рф") || lo.contains("location") || lo.contains("зарубежн") || lo.contains("заблокир")) {
 			return usingProxy
 					? "IP этого прокси не подходит — нужен зарубежный прокси."
-					: "Нужен VPN или прокси (сервер недоступен из РФ).";
+					: "Нужен VPN или прокси (блокировка по стране).";
 		}
 		if (lo.contains("ключ") || lo.contains("401")) return "Неверный ключ доступа — проверь, нет ли пробелов.";
-		if (lo.contains("429") || lo.contains("лимит")) return "Лимит ключа временно исчерпан — попробуй через минуту.";
+		if (lo.contains("429") || lo.contains("лимит")) return "Лимит ключа временно исчерпан (429) — подожди минуту.";
 		if (usingProxy) return "Прокси не отвечает — проверь адрес и порт.";
 		return "Нет связи — включи VPN или вставь прокси.";
 	}
@@ -1025,7 +1086,7 @@ public final class Room6Judge {
 				String usedModel;
 				if (prov.equals("gemini")) {
 					String body = "{\"contents\":[{\"parts\":[{\"text\":\"Ответь одним словом: ГОТОВ\"}]}]}";
-					GeminiCallResult res = sendGeminiWithFallback(cfg, body, Duration.ofSeconds(14), updateCache);
+					GeminiCallResult res = sendGeminiWithFallback(cfg, body, Duration.ofSeconds(8), updateCache);
 					usedModel = "GEMINI · " + res.model();
 				} else {
 					String url = !cfg.customUrl().isEmpty() ? cfg.customUrl()
