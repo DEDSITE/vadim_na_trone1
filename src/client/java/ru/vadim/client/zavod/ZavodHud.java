@@ -65,14 +65,14 @@ public final class ZavodHud {
 			case ru.vadim.world.Room4Power.H_ROLE_O -> new Line("ТЫ — ОПЕРАТОР", GOLD, null, "Твоя камера видит то, чего не видят другие", false);
 			case ru.vadim.world.Room4Power.H_NOT_YOURS -> new Line("НЕЛЬЗЯ", RED, null, "Это не твоя работа", false);
 			case ru.vadim.world.Room4Power.H_FUSE -> new Line("ПРЕДОХРАНИТЕЛЬ", GOLD, "ПКМ", "взять (Shift+ПКМ или ЛКМ — подсветить красным)", false);
-			case ru.vadim.world.Room4Power.H_FUSE_GOT -> new Line("ПРЕДОХРАНИТЕЛЬ", GOLD, null, "Неси к щитку. В каждый щиток — три", false);
+			case ru.vadim.world.Room4Power.H_FUSE_GOT -> new Line("ПРЕДОХРАНИТЕЛЬ", GOLD, null, "Неси к щитку. В каждый щиток нужен 1 предохранитель", false);
 			case ru.vadim.world.Room4Power.H_FUSE_GIVE_E -> new Line("ПРЕДОХРАНИТЕЛЬ", GOLD, null, "Отдай электрику (ПКМ по нему) или вставь в щиток", false);
 			case ru.vadim.world.Room4Power.H_FUSE_GIVEN -> new Line("ПЕРЕДАНО", GOLD, null, "Предохранитель отдан электрику", false);
 			case ru.vadim.world.Room4Power.H_FUSE_MARKED -> new Line("КРАСНЫЙ МАЯК", RED, null, "Предохранитель подсвечен красным для команды", false);
 			case ru.vadim.world.Room4Power.H_BOX -> new Line("ЩИТОК", GOLD, "ПКМ", "открыть щиток (Shift+ПКМ — подсветить красным)", false);
 			case ru.vadim.world.Room4Power.H_BOX_MARKED -> new Line("КРАСНЫЙ МАЯК", RED, null, "Щиток подсвечен красным для всей команды", false);
 			case ru.vadim.world.Room4Power.H_BOX_MARK_HINT -> new Line("ЩИТОК", GOLD, "ПКМ", "подсветить щиток красным (и вложить предохранители)", false);
-			case ru.vadim.world.Room4Power.H_BOX_NEED -> new Line("ЩИТОК", RED, null, "Не хватает предохранителей — нужно три", false);
+			case ru.vadim.world.Room4Power.H_BOX_NEED -> new Line("ЩИТОК", RED, null, "Нужен 1 предохранитель, чтобы открыть щиток", false);
 			case ru.vadim.world.Room4Power.H_POWERED -> new Line("ТОК ЕСТЬ", GOLD, null, "Сектор запитан — там теперь светло", false);
 			case ru.vadim.world.Room4Power.H_SHORT -> new Line("ЗАМЫКАНИЕ", RED, null, "Свет в секторе погас. Беги туда, где светло", false);
 			case ru.vadim.world.Room4Signal.H_PHONE -> new Line("ТЕЛЕФОН", GOLD, "ПКМ", "снять трубку", false);

@@ -68,6 +68,8 @@ public final class Room4Power {
 			H_BOX_MARKED = 100, H_BOX_MARK_HINT = 101;
 	static final String TAG = "vadim_r4", FUSE_TAG = "vadim_r4_fuse", SMILER_TAG = "vadim_r4_smiler", BOX_GLOW_TAG = "vadim_r4_boxglow";
 	private static final int RED_GLOW = 0xFF2828;
+	/** Сколько предохранителей нужно в каждый щиток (на карте по-прежнему спавнится 9!). */
+	public static final int FUSES_PER_BOX = 1;
 	/** Порог перегрузки (стрелка в красном). */
 	public static final int OVERLOAD = 90;
 
@@ -361,9 +363,9 @@ public final class Room4Power {
 		PState st = state(l.getServer());
 		if (st.powered.get(s) != 0) { timed(p, H_POWERED, 60); return; }
 
-		// Любой игрок может вложить свои предохранители в щиток (и помочь Электрику!)
+		// Любой игрок может вложить предохранитель в щиток (нужен 1 на щиток!)
 		int in = st.fuses.get(s);
-		while (in < 3) {
+		while (in < FUSES_PER_BOX) {
 			int slot = p.getInventory().findSlotMatchingItem(new ItemStack(ModItems.FUSE));
 			if (slot < 0) break;
 			p.getInventory().removeItem(slot, 1);
@@ -378,7 +380,7 @@ public final class Room4Power {
 			markBoxRed(l, p, s);
 			return;
 		}
-		if (in < 3) { timed(p, H_BOX_NEED, 80); return; }
+		if (in < FUSES_PER_BOX) { timed(p, H_BOX_NEED, 80); return; }
 		send(p, s, 0);
 	}
 
@@ -396,7 +398,7 @@ public final class Room4Power {
 		if (role(p) != ELECTRIC && !p.isCreative()) return;
 		if (p.distanceToSqr(Vec3.atCenterOf(boxes[s])) > 7 * 7) return;
 		PState st = state(l.getServer());
-		if (st.powered.get(s) != 0 || st.fuses.get(s) < 3) return;
+		if (st.powered.get(s) != 0 || st.fuses.get(s) < FUSES_PER_BOX) return;
 		int m = a.mask() & 31;
 		if (m != mask[s]) l.playSound(null, boxes[s], SoundEvents.LEVER_CLICK, SoundSource.BLOCKS, 0.8f, 0.7f);
 		mask[s] = m;
@@ -421,7 +423,7 @@ public final class Room4Power {
 		compute(l);
 		PState st = state(l.getServer());
 		st.powered.set(s, on ? 1 : 0);
-		if (on) st.fuses.set(s, 3);
+		if (on) st.fuses.set(s, FUSES_PER_BOX);
 		st.setDirty();
 		blackoutUntil[s] = 0;
 		if (boxes[s] != null) {
