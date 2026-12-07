@@ -68,8 +68,9 @@ public final class Room4Final {
 	private static final int LIFT_RIDE_TICKS = 95;    // ~4.75 с поездки лифта вверх
 	private static final int LIFT_FADE_TICK = 65;
 
-	private static SkinwalkerEntity activeSw;
-	private static long nextSwSpawn = 0L;
+	private static final int MAX_SKINWALKERS = 2;
+	private static final List<SkinwalkerEntity> activeSws = new ArrayList<>();
+	private static final long[] nextSwSpawn = new long[MAX_SKINWALKERS];
 	private static long splitCooldownUntil = 0L;
 	private static final Map<String, Integer> pairTicks = new HashMap<>();
 
@@ -109,8 +110,8 @@ public final class Room4Final {
 					return;
 				}
 			}
-			// Удаляем старых скинволкеров из сохранения, если они не наш активный
-			if (e instanceof SkinwalkerEntity sw && sw != activeSw) {
+			// Удаляем старых скинволкеров из сохранения, если они не наши активные
+			if (e instanceof SkinwalkerEntity sw && !activeSws.contains(sw)) {
 				sw.discard();
 			}
 		});
@@ -216,39 +217,71 @@ public final class Room4Final {
 		startPanicSkinwalker(l, living);
 	}
 
+	private static void pruneSkinwalkers() {
+		activeSws.removeIf(sw -> sw == null || sw.isRemoved());
+	}
+
+	private static void discardAllSkinwalkers() {
+		for (SkinwalkerEntity sw : activeSws) {
+			if (sw != null && !sw.isRemoved()) sw.discard();
+		}
+		activeSws.clear();
+	}
+
+	private static void resetSwTimers(long value) {
+		for (int i = 0; i < nextSwSpawn.length; i++) nextSwSpawn[i] = value;
+	}
+
+	public static boolean hasOtherChasingSkinwalker(SkinwalkerEntity self) {
+		for (SkinwalkerEntity sw : activeSws) {
+			if (sw != null && sw != self && !sw.isRemoved() && sw.phase() >= SkinwalkerEntity.P_TRANSFORM) return true;
+		}
+		return false;
+	}
+
 	private static void startPanicSkinwalker(ServerLevel l, List<ServerPlayer> living) {
 		if (living.isEmpty()) return;
-		if (activeSw != null && activeSw.isRemoved()) activeSw = null;
-		// Если Разлучник уже есть на карте — оставляем на ЕГО ЖЕ МЕСТЕ и сразу переводим в агрессивную охоту!
-		if (activeSw == null) {
-			Vec3 sp = findSpotNear(l, living.get(0).position(), 24.0, 46.0);
+		pruneSkinwalkers();
+		// Поддерживаем ОБА Разлучника в агрессивной панической охоте!
+		int attempts = 0;
+		while (activeSws.size() < MAX_SKINWALKERS && attempts++ < 4) {
+			ServerPlayer anchor = living.get(activeSws.size() % living.size());
+			Vec3 sp = findSpotNear(l, anchor.position(), 24.0, 46.0);
 			if (sp != null) {
 				SkinwalkerEntity sw = ModEntities.SKINWALKER.create(l, EntitySpawnReason.TRIGGERED);
 				if (sw != null) {
 					sw.setPos(sp.x, sp.y, sp.z);
-					sw.setMimicUuid(living.get(l.getRandom().nextInt(living.size())).getUUID());
-					activeSw = sw;
+					sw.setMimicUuid(living.get((activeSws.size() + l.getRandom().nextInt(living.size())) % living.size()).getUUID());
+					activeSws.add(sw);
 					l.addFreshEntity(sw);
 				}
 			} else {
-				spawnRoamingSkinwalker(l, living);
+				spawnRoamingSkinwalker(l, living, activeSws.size());
 			}
 		}
-		if (activeSw != null) {
-			ServerPlayer nearest = living.get(0);
-			double bestD = activeSw.distanceToSqr(nearest);
-			for (ServerPlayer p : living) {
-				double d = activeSw.distanceToSqr(p);
-				if (d < bestD) { bestD = d; nearest = p; }
+		for (int i = 0; i < activeSws.size(); i++) {
+			SkinwalkerEntity sw = activeSws.get(i);
+			if (sw == null || sw.isRemoved()) continue;
+			ServerPlayer target = living.get(i % living.size());
+			if (living.size() == 1) {
+				target = living.get(0);
+			} else if (i == 0) {
+				double bestD = sw.distanceToSqr(target);
+				for (ServerPlayer p : living) {
+					double d = sw.distanceToSqr(p);
+					if (d < bestD) { bestD = d; target = p; }
+				}
 			}
-			activeSw.triggerPanicHunt(nearest);
+			sw.triggerPanicHunt(target);
 		}
 	}
 
-	public static void onSkinwalkerVanished(MinecraftServer server) {
-		activeSw = null;
-		nextSwSpawn = server.getTickCount() + 400 + new Random().nextInt(260); // 20–33 с до нового бродячего
-		splitCooldownUntil = server.getTickCount() + 60; // всего 3 с паузы перед новым отсчётом «рядом», если игроки не разошлись!
+	public static void onSkinwalkerVanished(MinecraftServer server, SkinwalkerEntity sw) {
+		activeSws.remove(sw);
+		long cd = server.getTickCount() + 400 + new Random().nextInt(260); // 20–33 с до нового бродячего
+		int slot = Math.min(nextSwSpawn.length - 1, activeSws.size());
+		nextSwSpawn[slot] = cd;
+		splitCooldownUntil = server.getTickCount() + 60; // 3 с паузы перед новым отсчётом «рядом»
 	}
 
 	// ======================================================================= вход игрока, нож и головы-возрождалки
@@ -400,13 +433,18 @@ public final class Room4Final {
 
 	// ======================================================================= смерть и полный сброс
 
-	/** Может ли хоть один живой не-призрачный тиммейт сейчас возродить погибшего игрока? */
-	private static boolean canAnyoneRevive(ServerLevel l, ServerPlayer dead) {
+	/** Проверяет, есть ли среди погибших хоть один игрок, которого уже ФИЗИЧЕСКИ НЕВОЗМОЖНО воскресить (использовал шанс или нет живых с его головой). */
+	private static boolean isAnyDeadUnrevivable(ServerLevel l) {
 		FState st = state(l.getServer());
-		if (st.revivedIds.contains(dead.getUUID().toString())) return false;
-		for (ServerPlayer o : playersInRoom4(l)) {
-			if (o.getUUID().equals(dead.getUUID()) || deadPlayers.contains(o.getUUID()) || liftGhosts.contains(o.getUUID()) || o.isSpectator()) continue;
-			if (hasReviveHeadFor(o, dead.getUUID())) return true;
+		List<ServerPlayer> all = playersInRoom4(l);
+		for (UUID deadId : deadPlayers) {
+			if (st.revivedIds.contains(deadId.toString())) return true;
+			boolean hasSavior = false;
+			for (ServerPlayer o : all) {
+				if (o.getUUID().equals(deadId) || deadPlayers.contains(o.getUUID()) || liftGhosts.contains(o.getUUID()) || o.isSpectator()) continue;
+				if (hasReviveHeadFor(o, deadId)) { hasSavior = true; break; }
+			}
+			if (!hasSavior) return true;
 		}
 		return false;
 	}
@@ -429,9 +467,8 @@ public final class Room4Final {
 		}
 
 		// Откат на чекпоинт: прогресс сохранён (лифт открыт), все спавнятся на стартах, через 5 с снова паник-режим!
-		if (activeSw != null && !activeSw.isRemoved()) activeSw.discard();
-		activeSw = null;
-		nextSwSpawn = Long.MAX_VALUE;
+		discardAllSkinwalkers();
+		resetSwTimers(Long.MAX_VALUE);
 		SkinwalkerEntity.stopChaseSounds(l);
 		Room4.restoreAllLamps(l);
 		pairTicks.clear();
@@ -461,29 +498,30 @@ public final class Room4Final {
 		liftGhosts.remove(p.getUUID());
 		p.setGameMode(GameType.SPECTATOR);
 
-		// Чекпоинт после активации лифта: если нельзя никого воскресить (или умерли все) — откат на старты и через 5 с снова паника!
-		if (Room4Signal.unlocked(l.getServer()) && !state(l.getServer()).won) {
-			if (!canAnyoneRevive(l, p)) {
-				panicCheckpointRetry(l);
-				return;
-			}
-		}
-
-		// Проверяем, остался ли хоть кто-то живой в комнате 4
 		List<ServerPlayer> all = playersInRoom4(l);
 		int alive = 0;
 		for (ServerPlayer o : all) {
 			if (!deadPlayers.contains(o.getUUID()) && !o.isCreative()) alive++;
 		}
-		if (alive == 0) {
-			if (Room4Signal.unlocked(l.getServer()) && !state(l.getServer()).won) {
+		boolean unrevivable = isAnyDeadUnrevivable(l);
+
+		// Чекпоинт после активации лифта: если кто-то умер окончательно или умерли все — откат на старты и через 5 с снова паника!
+		if (Room4Signal.unlocked(l.getServer()) && !state(l.getServer()).won) {
+			if (unrevivable || alive == 0) {
 				panicCheckpointRetry(l);
-			} else {
-				fullWipe(l);
+				return;
 			}
+		}
+
+		// До активации лифта: при полноценной смерти (уже воскрешали / некому возродить) или смерти всех — СРАЗУ рестарт комнаты 4!
+		if (alive == 0 || unrevivable) {
+			String banner = alive == 0
+					? "ВСЕ ПОГИБЛИ · ВСЁ ЗАНОВО"
+					: p.getName().getString().toUpperCase() + " ПОГИБ НАВСЕГДА · РЕСТАРТ!";
+			fullWipe(l, banner);
 			return;
 		}
-		String msg = p.getName().getString() + " УМЕР";
+		String msg = p.getName().getString() + " УМЕР (МОЖНО ВОЗРОДИТЬ)";
 		for (ServerPlayer o : all) {
 			if (!o.getUUID().equals(p.getUUID())) {
 				pendingBanner.put(o.getUUID(), msg);
@@ -493,12 +531,15 @@ public final class Room4Final {
 		}
 	}
 
-	/** Все игроки комнаты 4 умерли: полный сброс прогресса + перемешивание ролей! */
+	/** Полный сброс прогресса комнаты 4 + перемешивание ролей! */
 	public static void fullWipe(ServerLevel l) {
+		fullWipe(l, "ВСЕ ПОГИБЛИ · ВСЁ ЗАНОВО");
+	}
+
+	public static void fullWipe(ServerLevel l, String banner) {
 		MinecraftServer server = l.getServer();
-		if (activeSw != null && !activeSw.isRemoved()) activeSw.discard();
-		activeSw = null;
-		nextSwSpawn = 0L; // после полного вайпа сразу спавнится в центре лабиринта, далеко от спавнов игроков!
+		discardAllSkinwalkers();
+		resetSwTimers(0L); // после полного вайпа оба спавнятся в центре лабиринта, далеко от спавнов игроков!
 		SkinwalkerEntity.stopChaseSounds(l);
 		pairTicks.clear();
 		deadPlayers.clear();
@@ -524,7 +565,7 @@ public final class Room4Final {
 			Room4.place(l, p); // назначает перемешанную роль + локатор/камеру + переносит на старт
 			if (hadKnife) giveKnifeItem(p);
 			Room4Power.timed(p, H_WIPE, 110);
-			pendingBanner.put(p.getUUID(), "ВСЕ ПОГИБЛИ · ВСЁ ЗАНОВО");
+			pendingBanner.put(p.getUUID(), banner);
 		}
 		syncReviveHeads(l);
 	}
@@ -536,7 +577,7 @@ public final class Room4Final {
 		if (l == null) return;
 		List<ServerPlayer> here = playersInRoom4(l);
 		if (here.isEmpty()) {
-			if (activeSw != null && !activeSw.isRemoved()) { activeSw.discard(); activeSw = null; }
+			discardAllSkinwalkers();
 			return;
 		}
 		long now = server.getTickCount();
@@ -584,11 +625,11 @@ public final class Room4Final {
 				return;
 			}
 			panicRestartAt = 0L;
-			nextSwSpawn = 0L;
-			// Спавним Разлучника в центре лабиринта и запускаем панику заново!
+			resetSwTimers(0L);
+			// Спавним обоих Разлучников в центре лабиринта и запускаем панику заново!
 			List<ServerPlayer> living = new ArrayList<>();
 			for (ServerPlayer p : here) if (p.isAlive() && !p.isSpectator() && !p.isCreative()) living.add(p);
-			spawnRoamingSkinwalker(l, living);
+			for (int k = 0; k < MAX_SKINWALKERS; k++) spawnRoamingSkinwalker(l, living, k);
 			onLiftUnlocked(l);
 		}
 
@@ -619,16 +660,19 @@ public final class Room4Final {
 			}
 		}
 
-		// Аварийная паника лифта: Разлучник всегда в агрессии и охотится на ближайшего живого по всей карте!
+		// Аварийная паника лифта: ОБА Разлучника в агрессии и охотятся по всей карте!
 		if (isEscapePanic(l.getServer())) {
-			if (activeSw != null && activeSw.isRemoved()) activeSw = null;
-			if (!living.isEmpty() && (activeSw == null || !activeSw.isPanicHunt())) {
+			pruneSkinwalkers();
+			boolean needPanic = activeSws.size() < MAX_SKINWALKERS;
+			for (SkinwalkerEntity sw : activeSws) if (!sw.isPanicHunt()) needPanic = true;
+			if (!living.isEmpty() && needPanic) {
 				startPanicSkinwalker(l, living);
 			}
 			pairTicks.clear();
-			if (activeSw != null && !activeSw.isRemoved() && activeSw.phase() >= SkinwalkerEntity.P_TRANSFORM) {
+			for (SkinwalkerEntity sw : activeSws) {
+				if (sw == null || sw.isRemoved() || sw.phase() < SkinwalkerEntity.P_TRANSFORM) continue;
 				for (ServerPlayer p : living) {
-					double d = Math.sqrt(p.distanceToSqr(activeSw));
+					double d = Math.sqrt(p.distanceToSqr(sw));
 					if (d < 18.0) {
 						float g = (float) Math.max(0.0, (1.0 - d / 18.0) * 0.85);
 						glitch.merge(p.getUUID(), g, Math::max);
@@ -638,14 +682,22 @@ public final class Room4Final {
 			return glitch;
 		}
 
-		// Поддерживаем одного бродячего Скинволкера в лабиринте (чтобы игроки могли случайно на него наткнуться!)
-		if (activeSw != null && activeSw.isRemoved()) activeSw = null;
-		if (activeSw == null && !living.isEmpty() && now >= nextSwSpawn) {
-			spawnRoamingSkinwalker(l, living);
+		// Поддерживаем 2 бродячих Разлучников в лабиринте (разводя их в разные стороны от центра!)
+		pruneSkinwalkers();
+		if (!living.isEmpty() && activeSws.size() < MAX_SKINWALKERS) {
+			for (int slot = 0; slot < MAX_SKINWALKERS && activeSws.size() < MAX_SKINWALKERS; slot++) {
+				if (now >= nextSwSpawn[slot]) {
+					spawnRoamingSkinwalker(l, living, slot);
+					// Чтобы оба не спавнились в один кадр на одной точке, даём 2-му короткую задержку 3 с
+					if (slot + 1 < MAX_SKINWALKERS && nextSwSpawn[slot + 1] <= now) nextSwSpawn[slot + 1] = now + 60;
+					break;
+				}
+			}
 		}
 
 		// Проверяем пары живых игроков ближе 20 блоков без стены
-		boolean chasingNow = activeSw != null && !activeSw.isRemoved() && activeSw.phase() >= SkinwalkerEntity.P_TRANSFORM;
+		boolean allChasing = activeSws.size() >= MAX_SKINWALKERS;
+		for (SkinwalkerEntity sw : activeSws) if (sw.phase() < SkinwalkerEntity.P_TRANSFORM) allChasing = false;
 		Set<String> seenPairs = new HashSet<>();
 		for (int i = 0; i < living.size(); i++) {
 			ServerPlayer a = living.get(i);
@@ -658,7 +710,7 @@ public final class Room4Final {
 
 				String key = pairKey(a.getUUID(), b.getUUID());
 				seenPairs.add(key);
-				if (now < splitCooldownUntil || chasingNow) continue;
+				if (now < splitCooldownUntil || allChasing) continue;
 
 				int t = pairTicks.getOrDefault(key, 0) + 1;
 				pairTicks.put(key, t);
@@ -694,10 +746,11 @@ public final class Room4Final {
 			}
 		}
 
-		// Во время активной погони скинволкера слегка сбоит VHS рядом с ним
-		if (activeSw != null && !activeSw.isRemoved() && activeSw.phase() >= SkinwalkerEntity.P_TRANSFORM) {
+		// Во время активной погони скинволкера слегка сбоит VHS рядом с любым из них
+		for (SkinwalkerEntity sw : activeSws) {
+			if (sw == null || sw.isRemoved() || sw.phase() < SkinwalkerEntity.P_TRANSFORM) continue;
 			for (ServerPlayer p : living) {
-				double d = Math.sqrt(p.distanceToSqr(activeSw));
+				double d = Math.sqrt(p.distanceToSqr(sw));
 				if (d < 16.0) {
 					float g = (float) Math.max(0.0, (1.0 - d / 16.0) * 0.75);
 					glitch.merge(p.getUUID(), g, Math::max);
@@ -716,8 +769,9 @@ public final class Room4Final {
 		return a.compareTo(b) < 0 ? a + ":" + b : b + ":" + a;
 	}
 
-	/** Разлучник ВСЕГДА спавнится в центре лабиринта (рядом с залом лифта, далеко от стартов игроков) и оттуда уходит в случайную сторону! */
-	private static void spawnRoamingSkinwalker(ServerLevel l, List<ServerPlayer> living) {
+	/** Разлучники спавнятся с противоположных сторон центра лабиринта (далеко от стартов игроков) и расходятся в разные стороны! */
+	private static void spawnRoamingSkinwalker(ServerLevel l, List<ServerPlayer> living, int slot) {
+		if (living.isEmpty()) return;
 		Random r = new Random();
 		double[][] centerSpots = {
 				{Room4.LIFT.x, Room4.LIFT.z - 7.5},
@@ -725,7 +779,7 @@ public final class Room4Final {
 				{Room4.LIFT.x - 7.5, Room4.LIFT.z},
 				{Room4.LIFT.x + 7.5, Room4.LIFT.z}
 		};
-		int startIdx = r.nextInt(centerSpots.length);
+		int startIdx = (slot * 2 + r.nextInt(2)) % centerSpots.length;
 		Vec3 at = null;
 		for (int k = 0; k < centerSpots.length; k++) {
 			double[] sp = centerSpots[(startIdx + k) % centerSpots.length];
@@ -736,32 +790,41 @@ public final class Room4Final {
 			}
 		}
 		if (at == null) {
-			nextSwSpawn = l.getServer().getTickCount() + 100;
+			nextSwSpawn[slot % MAX_SKINWALKERS] = l.getServer().getTickCount() + 100;
 			return;
 		}
 		SkinwalkerEntity sw = ModEntities.SKINWALKER.create(l, EntitySpawnReason.TRIGGERED);
 		if (sw == null) return;
 		sw.setPos(at.x, at.y, at.z);
-		sw.setMimicUuid(living.get(r.nextInt(living.size())).getUUID());
-		activeSw = sw;   // ДО addFreshEntity: иначе ENTITY_LOAD сразу удалит нового скинволкера!
+		sw.setMimicUuid(living.get((slot + r.nextInt(living.size())) % living.size()).getUUID());
+		activeSws.add(sw);   // ДО addFreshEntity: иначе ENTITY_LOAD сразу удалит нового скинволкера!
 		l.addFreshEntity(sw);
 	}
 
-	/** Основной триггер Разлучника (10 с рядом): удаляет старого и чисто спавнит нового рядом (без телепорта сквозь стены!). */
+	/** Основной триггер Разлучника (10 с рядом): заменяет свободного (не гонящегося) и чисто спавнит рядом, оставляя 2-го в лабиринте! */
 	public static void summonSplitterAttack(ServerLevel l, ServerPlayer a, ServerPlayer b) {
 		ServerPlayer target = (b == null || l.getRandom().nextBoolean()) ? a : b;
 		Vec3 spawnPos = findSpotNear(l, target.position(), 11.0, 17.0);
 		if (spawnPos == null) spawnPos = findSpotNear(l, target.position(), 6.0, 22.0);
 		if (spawnPos == null) return;
 
-		if (activeSw != null && !activeSw.isRemoved()) activeSw.discard();
+		pruneSkinwalkers();
+		if (activeSws.size() >= MAX_SKINWALKERS) {
+			SkinwalkerEntity victim = null;
+			for (SkinwalkerEntity s : activeSws) {
+				if (s.phase() < SkinwalkerEntity.P_TRANSFORM) { victim = s; break; }
+			}
+			if (victim == null) victim = activeSws.get(0);
+			activeSws.remove(victim);
+			if (!victim.isRemoved()) victim.discard();
+		}
 		SkinwalkerEntity sw = ModEntities.SKINWALKER.create(l, EntitySpawnReason.TRIGGERED);
 		if (sw == null) return;
 		sw.setPos(spawnPos.x, spawnPos.y, spawnPos.z);
 		sw.setMimicUuid((b != null && target == a) ? b.getUUID() : a.getUUID());
-		activeSw = sw;   // ДО addFreshEntity
+		activeSws.add(sw);   // ДО addFreshEntity
 		l.addFreshEntity(sw);
-		activeSw.triggerChase(target, true);
+		sw.triggerChase(target, true);
 	}
 
 	private static Vec3 findSpotNear(ServerLevel l, Vec3 center, double minR, double maxR) {
@@ -810,7 +873,7 @@ public final class Room4Final {
 		if (liftPhase > 0) return;
 		liftPhase = 1;
 		liftTick = 0;
-		if (activeSw != null && !activeSw.isRemoved()) { activeSw.discard(); activeSw = null; }
+		discardAllSkinwalkers();
 		SkinwalkerEntity.stopChaseSounds(l);
 		Room4.restoreAllLamps(l);
 		pairTicks.clear();
@@ -930,14 +993,18 @@ public final class Room4Final {
 		}
 		if (pos == null) pos = p.position();
 
-		if (activeSw != null && !activeSw.isRemoved()) activeSw.discard();
+		pruneSkinwalkers();
+		if (activeSws.size() >= MAX_SKINWALKERS) {
+			SkinwalkerEntity old = activeSws.remove(0);
+			if (old != null && !old.isRemoved()) old.discard();
+		}
 		SkinwalkerEntity sw = ModEntities.SKINWALKER.create(l, EntitySpawnReason.TRIGGERED);
 		if (sw == null) return;
 		sw.setDebugSpawned(true);
 		sw.setPos(pos.x, pos.y, pos.z);
 		sw.setYRot((float) (Math.toDegrees(Math.atan2(p.getZ() - pos.z, p.getX() - pos.x)) - 90.0));
 		sw.setMimicUuid(p.getUUID());
-		activeSw = sw;   // ДО addFreshEntity: иначе ENTITY_LOAD сразу удалит его!
+		activeSws.add(sw);   // ДО addFreshEntity: иначе ENTITY_LOAD сразу удалит его!
 		l.addFreshEntity(sw);
 		if (instantChase) sw.triggerChase(p, true);
 	}
@@ -963,9 +1030,8 @@ public final class Room4Final {
 	}
 
 	public static void resetAll(ServerLevel l) {
-		if (activeSw != null && !activeSw.isRemoved()) activeSw.discard();
-		activeSw = null;
-		nextSwSpawn = 0L; // после полного вайпа сразу спавнится в центре лабиринта, далеко от спавнов игроков!
+		discardAllSkinwalkers();
+		resetSwTimers(0L); // после полного вайпа оба спавнятся в центре лабиринта, далеко от спавнов игроков!
 		SkinwalkerEntity.stopChaseSounds(l);
 		Room4.restoreAllLamps(l);
 		pairTicks.clear();
@@ -988,8 +1054,9 @@ public final class Room4Final {
 
 	public static String debug(MinecraftServer server) {
 		FState st = state(server);
+		pruneSkinwalkers();
 		return "финал 7д: победа=" + st.won + ", возрождены=" + st.revivedIds.size() + ", фейлов паники=" + st.panicFails
-				+ ", скинволкер=" + (activeSw != null && !activeSw.isRemoved() ? ("фаза " + activeSw.phase()) : "нет")
+				+ ", разлучников=" + activeSws.size() + "/" + MAX_SKINWALKERS
 				+ ", призраков в лифте=" + liftGhosts.size() + ", умерших=" + deadPlayers.size();
 	}
 

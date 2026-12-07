@@ -91,9 +91,9 @@ public final class Room5 {
 	public static final int CHIP_VALUE = 50;
 	public static final int START_CHIPS = 10;
 	public static final int START_MONEY = START_CHIPS * CHIP_VALUE; // $500
-	public static final int MAX_DAYS = 3;
-	public static final int[] DAY_GOALS = {5_000, 10_000, 20_000}; // День 1: $5k → День 2: $10k → День 3: $20k (итого $35k!)
-	public static final int[] DAY_RENT = {150, 300, 500};
+	public static final int MAX_DAYS = 2;
+	public static final int[] DAY_GOALS = {5_000, 10_000}; // День 1: $5k → День 2: $10k (итого $15k!)
+	public static final int[] DAY_RENT = {150, 300};
 	public static final int GOAL = DAY_GOALS[0];
 	public static final int TAX_PERIOD = 1800; // 90 секунд
 	public static final int EV_LIFT_ARRIVAL = -1;

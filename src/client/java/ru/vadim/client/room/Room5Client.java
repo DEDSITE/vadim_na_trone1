@@ -88,8 +88,8 @@ public final class Room5Client {
 			g.fill(0, 0, w, h, 0x5506020A);
 		}
 
-		// Вариант B (уменьшенный): компактная латунно-ореховая карточка 134×46 в правом верхнем углу (с днём 1/3..3/3)
-		int day = goal <= Room5.DAY_GOALS[0] ? 1 : goal <= Room5.DAY_GOALS[1] ? 2 : 3;
+		// Вариант B (уменьшенный): компактная латунно-ореховая карточка 134×46 в правом верхнем углу (с днём 1/2..2/2)
+		int day = goal <= Room5.DAY_GOALS[0] ? 1 : 2;
 		int rent = Room5.dayRent(day);
 		int pw = 134, ph = 46;
 		int px = w - pw - 8, py = 8;
@@ -97,8 +97,8 @@ public final class Room5Client {
 		g.fill(px, py, px + pw, py + ph, 0xD4170B0A);                 // тёмный орех
 
 		float sc = 0.78f;
-		// Строка 1: Д1/3 · ФИШКИ    $500
-		drawScaled(g, font, sans("Д" + day + "/3 · ФИШКИ"), px + 6, py + 5, sc, 0xFFD6C2A3);
+		// Строка 1: Д1/2 · ФИШКИ    $500
+		drawScaled(g, font, sans("Д" + day + "/" + Room5.MAX_DAYS + " · ФИШКИ"), px + 6, py + 5, sc, 0xFFD6C2A3);
 		String mStr = "$" + money;
 		drawScaled(g, font, mono(mStr), px + pw - 6 - font.width(mono(mStr)) * sc, py + 5, sc, 0xFF4ADE80);
 

@@ -492,8 +492,8 @@ public class SkinwalkerEntity extends PathfinderMob {
 	}
 
 	private void hitAndVanish(ServerLevel l, ServerPlayer target) {
-		// Сразу глушим длинный рёв погони (40 с) перед коротким ударом-скримером (1.8 с)!
-		stopChaseSounds(l);
+		// Сразу глушим длинный рёв погони (40 с) перед коротким ударом-скримером (1.8 с), если второй Разлучник сейчас не гонится
+		if (!Room4Final.hasOtherChasingSkinwalker(this)) stopChaseSounds(l);
 		if (ServerPlayNetworking.canSend(target, HubPayloads.Room4Fx.TYPE)) {
 			ServerPlayNetworking.send(target, new HubPayloads.Room4Fx(2));
 		}
@@ -526,15 +526,15 @@ public class SkinwalkerEntity extends PathfinderMob {
 	}
 
 	private void giveUp(ServerLevel l) {
-		stopChaseSounds(l);
+		if (!Room4Final.hasOtherChasingSkinwalker(this)) stopChaseSounds(l);
 		l.playSound(null, getX(), getY() + 1.5, getZ(), ModSounds.ROOM4_SW_RELEASE, SoundSource.HOSTILE, 1.0f, 1.0f);
 		vanish(l);
 	}
 
 	public void vanish(ServerLevel l) {
-		stopChaseSounds(l);
+		Room4Final.onSkinwalkerVanished(l.getServer(), this);
+		if (!Room4Final.hasOtherChasingSkinwalker(this)) stopChaseSounds(l);
 		l.sendParticles(ParticleTypes.LARGE_SMOKE, getX(), getY() + 1.2, getZ(), 24, 0.5, 0.8, 0.5, 0.03);
-		Room4Final.onSkinwalkerVanished(l.getServer());
 		discard();
 	}
 

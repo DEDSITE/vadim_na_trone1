@@ -6,6 +6,7 @@ import com.mojang.serialization.codecs.RecordCodecBuilder;
 import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerEntityEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
+import net.fabricmc.fabric.api.event.player.AttackEntityCallback;
 import net.fabricmc.fabric.api.event.player.UseBlockCallback;
 import net.fabricmc.fabric.api.event.player.UseEntityCallback;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
@@ -63,8 +64,10 @@ import java.util.UUID;
 public final class Room4Power {
 	public static final int ELECTRIC = 0, SIGNAL = 1, OPERATOR = 2;
 	public static final int H_ROLE_E = 70, H_ROLE_S = 71, H_ROLE_O = 72, H_NOT_YOURS = 73, H_FUSE = 74, H_BOX = 75, H_BOX_NEED = 76,
-			H_POWERED = 77, H_SHORT = 78, H_FUSE_GOT = 79, H_FUSE_GIVE_E = 97, H_FUSE_MARKED = 98, H_FUSE_GIVEN = 99;
-	static final String TAG = "vadim_r4", FUSE_TAG = "vadim_r4_fuse", SMILER_TAG = "vadim_r4_smiler";
+			H_POWERED = 77, H_SHORT = 78, H_FUSE_GOT = 79, H_FUSE_GIVE_E = 97, H_FUSE_MARKED = 98, H_FUSE_GIVEN = 99,
+			H_BOX_MARKED = 100, H_BOX_MARK_HINT = 101;
+	static final String TAG = "vadim_r4", FUSE_TAG = "vadim_r4_fuse", SMILER_TAG = "vadim_r4_smiler", BOX_GLOW_TAG = "vadim_r4_boxglow";
+	private static final int RED_GLOW = 0xFF2828;
 	/** Порог перегрузки (стрелка в красном). */
 	public static final int OVERLOAD = 90;
 
@@ -77,6 +80,8 @@ public final class Room4Power {
 	static final int[] mask = new int[3];
 	static final long[] blackoutUntil = new long[3], nextBlackout = new long[3];
 	static final Map<Integer, Entity[]> fuseEnt = new HashMap<>();
+	static final Map<Integer, Display.BlockDisplay> boxGlowEnt = new HashMap<>();
+	static final java.util.Set<Integer> markedFuses = new java.util.HashSet<>();
 	static final Map<UUID, SmilerPack> smilers = new HashMap<>();
 	static final Map<UUID, Long> screamCooldownUntil = new HashMap<>();
 	static final Map<UUID, int[]> timedHint = new HashMap<>();   // {код, до какого тика}
@@ -178,7 +183,13 @@ public final class Room4Power {
 		ServerTickEvents.END_SERVER_TICK.register(Room4Power::tick);
 		ServerEntityEvents.ENTITY_LOAD.register((e, level) -> {
 			if (level.dimension() != Places.ROOMS || live.contains(e)) return;
-			if (e.getTags().contains(FUSE_TAG) || e.getTags().contains(SMILER_TAG)) e.discard();
+			if (e.getTags().contains(FUSE_TAG) || e.getTags().contains(SMILER_TAG) || e.getTags().contains(BOX_GLOW_TAG)) e.discard();
+		});
+		// ЛКМ по предохранителю от ЛЮБОГО игрока — подсвечивает его КРАСНЫМ для всей команды!
+		AttackEntityCallback.EVENT.register((player, level, hand, entity, hit) -> {
+			if (level.dimension() != Places.ROOMS || !entity.getTags().contains(FUSE_TAG)) return InteractionResult.PASS;
+			if (!level.isClientSide() && player instanceof ServerPlayer sp) markFuseRed((ServerLevel) level, sp, entity);
+			return InteractionResult.SUCCESS;
 		});
 		UseEntityCallback.EVENT.register((player, level, hand, entity, hit) -> {
 			if (level.dimension() != Places.ROOMS) return InteractionResult.PASS;
@@ -261,34 +272,81 @@ public final class Room4Power {
 
 	// ======================================================================= предохранители и щитки
 
+	private static void markFuseRed(ServerLevel l, ServerPlayer p, Entity hit) {
+		int idx = -1;
+		for (var e : fuseEnt.entrySet()) if (e.getValue()[1] == hit || e.getValue()[0] == hit) idx = e.getKey();
+		if (idx < 0) return;
+		Entity[] es = fuseEnt.get(idx);
+		if (es != null && es[0] instanceof Display d) {
+			markedFuses.add(idx);
+			d.setGlowingTag(true);
+			d.setGlowColorOverride(RED_GLOW);
+			d.setBrightnessOverride(new Brightness(15, 15));
+			d.setViewRange(8.0f);
+			l.sendParticles(new DustParticleOptions(RED_GLOW, 1.3f), d.getX(), d.getY() + 0.2, d.getZ(), 18, 0.25, 0.25, 0.25, 0.0);
+			l.playSound(null, d.getX(), d.getY(), d.getZ(), SoundEvents.AMETHYST_BLOCK_CHIME, SoundSource.BLOCKS, 0.9f, 1.3f);
+			for (ServerPlayer o : l.players()) if (in(o)) timed(o, H_FUSE_MARKED, 70);
+		}
+	}
+
+	private static void markBoxRed(ServerLevel l, ServerPlayer p, int s) {
+		if (boxes == null || s < 0 || s > 2 || boxes[s] == null) return;
+		BlockPos bp = boxes[s];
+		Display.BlockDisplay cur = boxGlowEnt.get(s);
+		if (cur == null || cur.isRemoved()) {
+			Display.BlockDisplay bd = EntityType.BLOCK_DISPLAY.create(l, EntitySpawnReason.TRIGGERED);
+			if (bd != null) {
+				bd.setBlockState(l.getBlockState(bp));
+				bd.setPos(bp.getX(), bp.getY(), bp.getZ());
+				bd.setTransformation(new Transformation(new Vector3f(-0.002f, -0.002f, -0.002f), null, new Vector3f(1.004f), null));
+				bd.setGlowingTag(true);
+				bd.setGlowColorOverride(RED_GLOW);
+				bd.setBrightnessOverride(new Brightness(15, 15));
+				bd.setViewRange(8.0f);
+				bd.addTag(TAG);
+				bd.addTag(BOX_GLOW_TAG);
+				live.add(bd);
+				l.addFreshEntity(bd);
+				boxGlowEnt.put(s, bd);
+			}
+		} else {
+			cur.setGlowingTag(true);
+			cur.setGlowColorOverride(RED_GLOW);
+		}
+		Vec3 c = Vec3.atCenterOf(bp);
+		l.sendParticles(new DustParticleOptions(RED_GLOW, 1.4f), c.x, c.y, c.z, 22, 0.35, 0.35, 0.35, 0.0);
+		l.playSound(null, bp, SoundEvents.AMETHYST_BLOCK_CHIME, SoundSource.BLOCKS, 0.9f, 1.15f);
+		for (ServerPlayer o : l.players()) if (in(o)) timed(o, H_BOX_MARKED, 75);
+	}
+
+	private static void clearBoxGlow(int s) {
+		Display.BlockDisplay bd = boxGlowEnt.remove(s);
+		if (bd != null) { live.remove(bd); bd.discard(); }
+	}
+
 	private static void takeFuse(ServerLevel l, ServerPlayer p, Entity hit) {
 		int idx = -1;
 		for (var e : fuseEnt.entrySet()) if (e.getValue()[1] == hit) idx = e.getKey();
 		if (idx < 0) return;
 		int r = role(p);
-		// Оператор в ночном режиме может подсветить предохранитель золотым маячком для команды!
-		if (r == OPERATOR && !p.isCreative()) {
-			if (Room4Operator.isNightOn(p)) {
-				Entity[] es = fuseEnt.get(idx);
-				if (es != null && es[0] != null) {
-					es[0].setGlowingTag(true);
-					l.playSound(null, es[0].getX(), es[0].getY(), es[0].getZ(), SoundEvents.AMETHYST_BLOCK_CHIME, SoundSource.BLOCKS, 0.9f, 1.3f);
-					timed(p, H_FUSE_MARKED, 70);
-				}
-			} else {
-				timed(p, H_NOT_YOURS, 60);
-			}
+		// Подсветка КРАСНЫМ для всей команды:
+		// - ЛЮБОЙ игрок с Shift+ПКМ (или ЛКМ),
+		// - ИЛИ Оператор, держа в руке Камеру (просто ПКМ, ночной режим НЕ нужен!).
+		boolean wantPing = p.isShiftKeyDown() || (r == OPERATOR && p.getMainHandItem().is(ModItems.CAMERA));
+		if (wantPing) {
+			markFuseRed(l, p, hit);
 			return;
 		}
-		if (r != ELECTRIC && r != SIGNAL && !p.isCreative()) { timed(p, H_NOT_YOURS, 60); return; }
+		// Брать предохранители в руки теперь могут ВСЕ игроки (Электрик, Связист и Оператор)!
 		PState st = state(l.getServer());
 		if (st.picked.contains(idx)) return;
 		st.picked.add(idx);
 		st.setDirty();
+		markedFuses.remove(idx);
 		for (Entity e : fuseEnt.remove(idx)) { if (e != null) { live.remove(e); e.discard(); } }
 		if (!p.getInventory().add(new ItemStack(ModItems.FUSE))) p.drop(new ItemStack(ModItems.FUSE), false);
 		l.playSound(null, p.getX(), p.getY(), p.getZ(), SoundEvents.ITEM_PICKUP, SoundSource.PLAYERS, 0.6f, 1.2f);
-		timed(p, r == SIGNAL ? H_FUSE_GIVE_E : H_FUSE_GOT, 80);
+		timed(p, r == ELECTRIC ? H_FUSE_GOT : H_FUSE_GIVE_E, 80);
 	}
 
 	private static int sectorOfBox(BlockPos pos) {
@@ -300,9 +358,10 @@ public final class Room4Power {
 		compute(l);
 		int s = sectorOfBox(pos);
 		if (s < 0) return;
-		if (role(p) != ELECTRIC && !p.isCreative()) { timed(p, H_NOT_YOURS, 60); return; }
 		PState st = state(l.getServer());
 		if (st.powered.get(s) != 0) { timed(p, H_POWERED, 60); return; }
+
+		// Любой игрок может вложить свои предохранители в щиток (и помочь Электрику!)
 		int in = st.fuses.get(s);
 		while (in < 3) {
 			int slot = p.getInventory().findSlotMatchingItem(new ItemStack(ModItems.FUSE));
@@ -312,6 +371,13 @@ public final class Room4Power {
 			l.playSound(null, pos, SoundEvents.IRON_TRAPDOOR_CLOSE, SoundSource.BLOCKS, 0.7f, 1.6f);
 		}
 		if (in != st.fuses.get(s)) { st.fuses.set(s, in); st.setDirty(); }
+
+		// Связист / Оператор просто ПКМ по щитку (без ночного режима!) — подсвечивает щиток КРАСНЫМ для всей команды!
+		// Электрик с Shift+ПКМ тоже может подсветить щиток красным.
+		if ((role(p) != ELECTRIC && !p.isCreative()) || p.isShiftKeyDown()) {
+			markBoxRed(l, p, s);
+			return;
+		}
 		if (in < 3) { timed(p, H_BOX_NEED, 80); return; }
 		send(p, s, 0);
 	}
@@ -362,6 +428,7 @@ public final class Room4Power {
 			BlockState b = l.getBlockState(boxes[s]);
 			if (b.is(Room4Blocks.FUSEBOX)) l.setBlock(boxes[s], b.setValue(Room4Blocks.FuseBox.POWERED, on), Block.UPDATE_CLIENTS);
 			if (on) {
+				clearBoxGlow(s);
 				l.playSound(null, boxes[s], SoundEvents.LEVER_CLICK, SoundSource.BLOCKS, 1f, 0.6f);
 				sectorSound(l, s, ModSounds.ROOM4_LIGHTS_ON, 1f);
 			}
@@ -476,6 +543,12 @@ public final class Room4Power {
 		d.setItemTransform(ItemDisplayContext.NONE);
 		d.setPos(at.x, at.y + 0.03, at.z);
 		d.setTransformation(new Transformation(null, new Quaternionf().rotateY(k * 1.3f).rotateX((float) Math.toRadians(90)), new Vector3f(0.55f), null));
+		if (markedFuses.contains(k)) {
+			d.setGlowingTag(true);
+			d.setGlowColorOverride(RED_GLOW);
+			d.setBrightnessOverride(new Brightness(15, 15));
+			d.setViewRange(8.0f);
+		}
 		d.addTag(TAG);
 		d.addTag(FUSE_TAG);
 		Interaction i = EntityType.INTERACTION.create(l, EntitySpawnReason.TRIGGERED);
@@ -657,12 +730,17 @@ public final class Room4Power {
 			}
 			else if (role(p) == SIGNAL) {
 				for (int k = 0; k < fuses.length && h == 0; k++) if (!st.picked.contains(k) && p.distanceToSqr(fuses[k]) < 2.5 * 2.5) h = H_FUSE;
+				for (int s = 0; s < 3 && h == 0; s++) if (boxes[s] != null && st.powered.get(s) == 0 && p.distanceToSqr(Vec3.atCenterOf(boxes[s])) < 3.2 * 3.2) h = H_BOX_MARK_HINT;
 				if (h == 0) h = Room4Signal.nearHint(l, p);
 			}
 			else if (role(p) == OPERATOR) {
 				int oh = Room4Operator.nearHint(l, p);
 				if (oh < 0) continue;
 				h = oh;
+				if (h == 0) {
+					for (int k = 0; k < fuses.length && h == 0; k++) if (!st.picked.contains(k) && p.distanceToSqr(fuses[k]) < 2.5 * 2.5) h = H_FUSE;
+					for (int s = 0; s < 3 && h == 0; s++) if (boxes[s] != null && st.powered.get(s) == 0 && p.distanceToSqr(Vec3.atCenterOf(boxes[s])) < 3.2 * 3.2) h = H_BOX_MARK_HINT;
+				}
 			}
 			Integer last = lastHint.get(p.getUUID());
 			if (last != null && last == h && now % 40 != 0) continue;
@@ -708,6 +786,9 @@ public final class Room4Power {
 		st.setDirty();
 		for (Entity[] es : fuseEnt.values()) for (Entity e : es) if (e != null) { live.remove(e); e.discard(); }
 		fuseEnt.clear();
+		for (Display.BlockDisplay bd : boxGlowEnt.values()) if (bd != null) { live.remove(bd); bd.discard(); }
+		boxGlowEnt.clear();
+		markedFuses.clear();
 		placeBoxes(l);
 		Room4Signal.resetAll(l);
 		Room4Operator.resetAll(l);

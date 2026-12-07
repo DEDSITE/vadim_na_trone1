@@ -545,8 +545,33 @@ public final class Room1 {
 	}
 
 	/**
-	 * Цифры кода кровью: каждому в цепях — свои (при двоих в цепях — по две, при одном — все четыре),
-	 * на стенах в поле зрения его стула (±25–65° от взгляда). Рядом — метка порядка.
+	 * Проверенные чистые точки на стенах прямо в комфортном поле зрения (±20..48°) каждого из 3 стульев:
+	 * {x, y, z, nrmX, nrmZ} — отступ 0.07 от стены (без Z-файтинга и клиппинга), вдали от дверей, монитора, замка, кровати, бочки, пятен крови и углов!
+	 */
+	private static final double[][][] SEAT_DIGIT_SPOTS = {
+			// Стул 0 (смотрит на юг +Z)
+			{
+					{ 2.6,  65.85,  5.93,  0, -1 },
+					{ -1.4, 65.50,  5.93,  0, -1 },
+					{ 6.93, 66.00,  2.00, -1,  0 }
+			},
+			// Стул 1 (смотрит на запад-северо-запад)
+			{
+					{ -5.93, 65.85,  0.30,  1,  0 },
+					{  0.70, 65.45, -4.93,  0,  1 },
+					{ -5.93, 66.05, -3.40,  1,  0 }
+			},
+			// Стул 2 (смотрит на восток-северо-восток)
+			{
+					{ 1.10, 65.45, -4.93,  0,  1 },
+					{ 6.93, 65.90, -3.10, -1,  0 },
+					{ 6.93, 65.70,  2.00, -1,  0 }
+			}
+	};
+
+	/**
+	 * Цифры кода кровью: гарантированно видны ровно 3 цифры (при двоих в цепях — 2 одному и 1 другому;
+	 * при одном в цепях — все 3 ему), на проверенных чистых стенах прямо перед стулом с полной яркостью.
 	 */
 	private static void placeDigits(ServerLevel l, List<ServerPlayer> seated) {
 		List<Entity> old = new ArrayList<>(secretViewer.keySet());
@@ -554,38 +579,38 @@ public final class Room1 {
 		List<ServerPlayer> chains = seated.stream().filter(p -> Integer.valueOf(ROLE_CHAIN).equals(role.get(p.getUUID()))).toList();
 		if (chains.isEmpty()) chains = seated;   // один в комнате (тест) — видит сам
 		if (chains.isEmpty()) return;
-		// Одну цифру не видит никто — её подбирают (решение Димы 16.11). 2 «цепных»: один видит 2 цифры, другой 1;
-		// 1 «цепной» (вдвоём / тест одному) видит 3. У каждой видимой цифры — метка её места в коде.
+		// Одну цифру не видит никто — её подбирают. 2 «цепных»: один гарантированно видит 2 цифры, другой 1;
+		// 1 «цепной» (вдвоём / тест одному) видит все 3. У каждой видимой цифры — яркая метка её места в коде.
 		List<Integer> slots = new ArrayList<>(List.of(0, 1, 2, 3));
 		java.util.Collections.shuffle(slots, new java.util.Random(l.random.nextLong()));
-		slots = slots.subList(0, 3);   // четвёртая (случайная) — без подсказки
+		slots = new ArrayList<>(slots.subList(0, 3));   // четвёртая (случайная) — без подсказки
 		List<ServerPlayer> order = new ArrayList<>(chains);
 		java.util.Collections.shuffle(order, new java.util.Random(l.random.nextLong()));
 		int[] counts = order.size() >= 2 ? new int[]{2, 1} : new int[]{3};
 		int k = 0;
 		for (int c = 0; c < Math.min(order.size(), counts.length); c++) {
 			ServerPlayer p = order.get(c);
-			Seat s = SEATS[seatOf.get(p.getUUID())];
+			Integer seatIdx = seatOf.get(p.getUUID());
+			if (seatIdx == null || seatIdx < 0 || seatIdx >= SEAT_DIGIT_SPOTS.length) continue;
+			double[][] spots = SEAT_DIGIT_SPOTS[seatIdx];
 			int n = counts[c];
-			for (int j = 0; j < n; j++, k++) {
+			for (int j = 0; j < n && k < slots.size(); j++, k++) {
 				int slot = slots.get(k);
-				double off = n == 1 ? 30 : -55 + 110.0 * j / (n - 1);
-				Vec3 dir = s.facing().yRot((float) Math.toRadians(off));
-				double eye = 65.0 + (j % 2) * 0.9;
-				Vec3[] hit = wallHit(s.pos, dir);
-				Vec3 at = new Vec3(hit[0].x, eye, hit[0].z);
-				Vec3 nrm = hit[1];
+				double[] sp = spots[j % spots.length];
+				Vec3 at = new Vec3(sp[0], sp[1], sp[2]);
+				Vec3 nrm = new Vec3(sp[3], 0, sp[4]);
 				float a = (float) Math.atan2(-nrm.x, -nrm.z);
-				float tilt = (float) ((slot * 37 % 20 - 10) * Math.PI / 180);
+				float tilt = (float) ((slot * 37 % 16 - 8) * Math.PI / 180);
 				Vec3 side = new Vec3(nrm.z, 0, -nrm.x);   // вдоль стены
-				secret(l, "room1_digit_" + code[slot], at, new Quaternionf().rotateY(a).rotateZ(tilt), 0.95f, p.getUUID());
-				secret(l, "room1_mark_" + (slot + 1), at.add(side.scale(-0.62)).add(0, 0.25, 0), new Quaternionf().rotateY(a), 0.5f, p.getUUID());
+				secret(l, "room1_digit_" + code[slot], at, new Quaternionf().rotateY(a).rotateZ(tilt), 1.05f, p.getUUID());
+				secret(l, "room1_mark_" + (slot + 1), at.add(side.scale(-0.66)).add(0, 0.28, 0), new Quaternionf().rotateY(a), 0.54f, p.getUUID());
 			}
 		}
-		VadimNaTrone.LOG.info("[room1] цифры: видны места {}, без подсказки место {}", slots, 6 - slots.get(0) - slots.get(1) - slots.get(2) + 1);
+		VadimNaTrone.LOG.info("[room1] цифры: видны места {} (разделение {}), без подсказки место {}",
+				slots, java.util.Arrays.toString(counts), 6 - slots.get(0) - slots.get(1) - slots.get(2) + 1);
 	}
 
-	/** Цифра, которую видит только viewer: зритель записан до добавления в мир (видимость проверяется при старте отслеживания). */
+	/** Цифра, которую видит только viewer: зритель записан до добавления в мир + полная яркость, чтобы никогда не пропадала в темноте. */
 	private static void secret(ServerLevel l, String model, Vec3 at, Quaternionf rot, float scale, UUID viewer) {
 		Display.ItemDisplay d = EntityType.ITEM_DISPLAY.create(l, EntitySpawnReason.TRIGGERED);
 		ItemStack st = new ItemStack(Items.PAPER);
@@ -594,26 +619,11 @@ public final class Room1 {
 		d.setItemTransform(ItemDisplayContext.NONE);
 		d.setPos(at.x, at.y, at.z);
 		d.setTransformation(new Transformation(null, rot, new Vector3f(scale), null));
-		d.setViewRange(2f);
+		d.setBrightnessOverride(new Brightness(15, 15));
+		d.setViewRange(3f);
 		d.addTag(SECRET);
 		secretViewer.put(d, viewer);
 		add(l, d);
-	}
-
-	/** Точка на внутренней стене комнаты по лучу из (from) и нормаль стены. */
-	private static Vec3[] wallHit(Vec3 from, Vec3 dir) {
-		double best = 1e9;
-		Vec3 n = new Vec3(0, 0, 1);
-		double[][] planes = {{-6.0, 1, 0}, {7.0, -1, 0}, {-5.0, 0, 1}, {6.0, 0, -1}};   // x=-6 (нормаль +X), x=7, z=-5, z=6
-		for (double[] pl : planes) {
-			double t;
-			if (pl[1] != 0) { if (Math.abs(dir.x) < 1e-6) continue; t = (pl[0] - from.x) / dir.x; }
-			else { if (Math.abs(dir.z) < 1e-6) continue; t = (pl[0] - from.z) / dir.z; }
-			if (t > 0.1 && t < best) { best = t; n = new Vec3(pl[1], 0, pl[2]); }
-		}
-		Vec3 p = from.add(dir.scale(best)).add(n.scale(0.02));
-		// не залезать в дверь кладовки и на монитор
-		return new Vec3[]{p, n};
 	}
 
 	// ======================================================================= такт
@@ -638,9 +648,12 @@ public final class Room1 {
 				if (f < 0) { role.put(p.getUUID(), ROLE_FREE); continue; }
 				sit(p, f);
 				if (phase == P_GAME || phase == P_INTRO) {
-					// опоздавший: в цепи, без цифр
+					// опоздавший: садим в цепи и перераздаём цифры, чтобы гарантированно было 2+1
 					role.put(p.getUUID(), ROLE_CHAIN);
 					refreshBindings(l);
+					List<ServerPlayer> nowSeated = new ArrayList<>(ps.stream().filter(pl -> seatOf.containsKey(pl.getUUID())).toList());
+					if (!nowSeated.contains(p)) nowSeated.add(p);
+					placeDigits(l, nowSeated);
 				} else if (phase == P_NONE) setPhase(P_WAIT);
 			}
 		}
