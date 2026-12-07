@@ -329,10 +329,14 @@ public final class Room6Battle {
 				ServerLevel l = Places.rooms(ctx.server());
 				if (l == null) return;
 				if (!payload.ok()) {
+					String err = payload.error() == null ? "неизвестная ошибка" : payload.error();
+					ctx.player().displayClientMessage(Component.literal("[ИИ-судья] Сбой ИИ (откат на Vosk): " + err)
+							.withStyle(ChatFormatting.YELLOW), false);
 					if (!dispatchToNextJudge(l)) finishLocalJudge(l);
 					return;
 				}
-				applyVerdict(l, payload.teamWon(), payload.mvpName(), payload.worstName(), payload.comment(), payload.roast());
+				applyVerdict(l, payload.teamWon(), payload.mvpName(), payload.worstName(),
+						payload.comment(), payload.roast(), true, payload.teamScore(), payload.vadimScore());
 			});
 		});
 	}
@@ -779,10 +783,13 @@ public final class Room6Battle {
 			roast = "не дотянул до порога Босса (" + statsLine + ")";
 		}
 		String comment = teamWon ? "Разнесли сцену! " + statsLine : roast;
-		applyVerdict(l, teamWon, bestName, worstName, comment, roast);
+		int tScore = Math.max(1, Math.min(10, (int) Math.round(teamEff * 10.0)));
+		int vScore = teamWon ? Math.max(1, tScore - 2) : Math.min(10, Math.max(7, tScore + 2));
+		applyVerdict(l, teamWon, bestName, worstName, comment, roast, false, tScore, vScore);
 	}
 
-	private static void applyVerdict(ServerLevel l, boolean teamWon, String mvp, String worst, String comment, String roast) {
+	private static void applyVerdict(ServerLevel l, boolean teamWon, String mvp, String worst,
+			String comment, String roast, boolean aiJudge, int teamScore, int vadimScore) {
 		subPhase = SUB_VERDICT;
 		subTick = 0;
 		subDuration = VERDICT_TICKS;
@@ -807,6 +814,29 @@ public final class Room6Battle {
 			l.sendParticles(new DustParticleOptions(0xDC2626, 1.8f), Room6Arena.VADIM_POS.x, Room6Arena.VADIM_POS.y + 1.5, Room6Arena.VADIM_POS.z, 35, 1.5, 1.0, 1.5, 0.08);
 			Room6.soundAllPublic(l, ModSounds.ROOM6_BOOM, 0.85f);
 			Room6.soundAllPublic(l, SoundEvents.VILLAGER_NO, 0.75f);
+		}
+
+		// Печатаем полный судейский разбор в чат всем игрокам в Клубе, чтобы было видно оценки и прожарку целиком!
+		String tag = aiJudge ? "[СУДЬЯ · РАУНД " : "[СУДЬЯ (Vosk) · РАУНД ";
+		Component header = Component.literal(tag + roundNum + "/" + MAX_ROUNDS + "] ")
+				.withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD)
+				.append(Component.literal("Команда " + teamScore + "/10 vs Вадим " + vadimScore + "/10 → ")
+						.withStyle(ChatFormatting.WHITE))
+				.append(Component.literal(teamWon ? "РАУНД ЗА ВАМИ!" : "ВАДИМ ЗАБРАЛ!")
+						.withStyle(teamWon ? ChatFormatting.AQUA : ChatFormatting.RED, ChatFormatting.BOLD));
+		Component lineComment = (comment != null && !comment.isEmpty())
+				? Component.literal("» Вердикт: ").withStyle(ChatFormatting.YELLOW)
+						.append(Component.literal(comment).withStyle(ChatFormatting.WHITE))
+				: null;
+		Component lineRoast = (roast != null && !roast.isEmpty() && !roast.equals(comment))
+				? Component.literal((teamWon ? "» Подкол (" : "» Разнос (") + verdictWorst + "): ")
+						.withStyle(ChatFormatting.RED, ChatFormatting.BOLD)
+						.append(Component.literal(roast).withStyle(ChatFormatting.LIGHT_PURPLE))
+				: null;
+		for (ServerPlayer sp : Room6.playersInRoom6(l)) {
+			sp.displayClientMessage(header, false);
+			if (lineRoast != null) sp.displayClientMessage(lineRoast, false);
+			if (lineComment != null) sp.displayClientMessage(lineComment, false);
 		}
 		syncAll(l);
 	}

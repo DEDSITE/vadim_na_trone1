@@ -1107,22 +1107,25 @@ public final class Room6Judge {
 			boolean teamWon = "team".equalsIgnoreCase(str(obj, "winner", "vadim"));
 			int tScore = clamp10(num(obj, "team_score", teamWon ? 8 : 4));
 			int vScore = clamp10(num(obj, "vadim_score", teamWon ? 5 : 8));
+			if (teamWon && tScore <= vScore) { if (vScore >= 10) vScore = 9; tScore = vScore + 1; }
+			if (!teamWon && vScore <= tScore) { if (tScore >= 10) tScore = 9; vScore = tScore + 1; }
 			String mvp = str(obj, "mvp", clips.isEmpty() ? "MC" : clips.get(0).name);
 			String worst = str(obj, "worst", clips.isEmpty() ? "MC" : clips.get(clips.size() - 1).name);
-			String comment = str(obj, "comment", teamWon ? "Толпа орёт за вас, Вадим в ахуе!" : "Вадим переехал команду по биту.");
-			String roast = str(obj, "roast", "промямлил в микрофон и сбился с бита");
+			String comment = trimUtf(str(obj, "comment", teamWon ? "Окей, разъебали Вадима на этом бите!" : "Вадим переехал команду по биту, полная халтура."), 250);
+			String roast = trimUtf(str(obj, "roast", "промямлил полную хрень в микрофон и сбился с бита"), 250);
 			sendVerdict(new HubPayloads.Room6JudgeVerdict(round, true, teamWon, tScore, vScore, mvp, worst, comment, roast, ""));
 		} catch (Throwable t) {
 			VadimNaTrone.LOG.warn("[judge] Сбой ИИ-судьи в раунде {}: {}", round, t.toString());
 			sendVerdict(new HubPayloads.Room6JudgeVerdict(round, false, false, 0, 0, "", "", "", "",
-					t.getMessage() == null ? t.getClass().getSimpleName() : t.getMessage()));
+					trimUtf(t.getMessage() == null ? t.getClass().getSimpleName() : t.getMessage(), 120)));
 		}
 	}
 
 	private static String buildPrompt(String vadimVerse, List<PlayerClip> clips, List<String> transcripts) {
 		StringBuilder sb = new StringBuilder();
-		sb.append("Ты — МАКСИМАЛЬНО СТРОГИЙ, ПРИДИРЧИВЫЙ и дерзкий судья финального рэп-баттла (СЛОЖНОСТЬ 5/5 — ФИНАЛЬНЫЙ БОСС) в игре «Вадим на Троне».\n");
-		sb.append("Команда игроков-MC по очереди баттлится против злого босса MC Вадима. Базовый уровень Вадима — 75 из 100.\n\n");
+		sb.append("Ты — БЕСПОЩАДНЫЙ, МАКСИМАЛЬНО АГРЕССИВНЫЙ и токсичный судья андеграундного рэп-баттла (СЛОЖНОСТЬ 5/5 — ФИНАЛЬНЫЙ БОСС) в комедийной игре «Вадим на Троне».\n");
+		sb.append("Твой стиль — жёсткий, язвительный баттл-судья без цензуры (как на самом злом Versus): разговаривай дерзко, используй живой русский мат, сленг и беспощадные подколы за слабые строки, кривые рифмы, сбитый бит и невнятное мычание.\n");
+		sb.append("Команда игроков-MC по очереди баттлится против босса MC Вадима. Базовый уровень Вадима — 7/10.\n\n");
 		sb.append("Куплет MC Вадима в этом раунде:\n").append(vadimVerse).append("\n\n");
 		sb.append("Участники команды в этом раунде (каждому даны 4 заданных слова-рифмы, по 1 на строку):\n");
 		for (int i = 0; i < clips.size(); i++) {
@@ -1134,20 +1137,21 @@ public final class Room6Judge {
 			if (transcripts != null && i < transcripts.size()) {
 				sb.append("\n   Расшифровка Whisper: «").append(transcripts.get(i)).append("»");
 			} else if (c.voskTranscript != null && !c.voskTranscript.isEmpty()) {
-				sb.append("\n   Черновик Vosk (проверяй по аудио!): «").append(c.voskTranscript).append("»");
+				sb.append("\n   Черновик Vosk (доверяй СВОИМ УШАМ по аудио, Vosk часто ошибается!): «").append(c.voskTranscript).append("»");
 			}
 			sb.append("\n");
 		}
-		sb.append("\nЖЁСТКИЕ ПРАВИЛА СУДЕЙСТВА (МАКСИМАЛЬНАЯ ПРИДИРЧИВОСТЬ, как Тир 5 Босс в FreestyleBattle):\n");
-		sb.append("1. ГЛАВНОЕ ПРАВИЛО ПРОТИВ ХАЛТУРЫ И БРЕДА: каждая строка ДОЛЖНА по смыслу вести к своему слову-цели, быть в рифму и иметь мысль/панч!\n");
-		sb.append("   Калибровка халтуры: «я иду домой шкаф помидор ТРОН / телефон зелёный куртка ЗАКОН» или набор бессвязных слов с прилепленным в конце целевым словом — ЭТО ПОЗОР И 100% ПРОИГРЫШ (ставь team_score 1..3 и ОБЯЗАТЕЛЬНО отдавай раунд \"vadim\"!).\n");
-		sb.append("   Не засчитывай победу только потому, что игрок произнёс последние слова! Нужны РЕАЛЬНЫЕ связные строки, рифма и ритм!\n");
-		sb.append("2. Тишина, бормотание, повторение одних и тех же слов («бла бла», «раз два») или слив хотя бы ОДНОГО участника команды — жёсткий минус всей команде, победа \"vadim\"!\n");
-		sb.append("3. Отдавай победу \"team\" ТОЛЬКО если команда реально выдала связные, рифмованные, смешные или жёсткие панчи по теме баттла/Вадима и уверенно перебила куплет Вадима.\n");
-		sb.append("4. Мат и жёсткие оскорбления Вадима в рамках баттла — это НОРМА и плюс к подаче, за мат оценку НЕ снижай.\n");
-		sb.append("5. В \"worst\" укажи ТОЧНЫЙ ник худшего игрока (того, кто нёс бред, не попал в рифму/бит или промолчал).\n");
-		sb.append("6. В \"roast\" напиши короткий злой панч (6–14 слов, можно лёгкий мат), прямо объясняя, почему \"worst\" слил (например: «нёс полную чушь и тупо прилепил слово в конце»).\n");
-		sb.append("7. В \"comment\" напиши короткий живой вердикт (1 предложение, до 120 символов), не противоречащий winner.\n");
+		sb.append("\nЖЁСТКИЕ ПРАВИЛА СУДЕЙСТВА (МАКСИМАЛЬНАЯ ПРИДИРЧИВОСТЬ + АГРЕССИЯ 10/10):\n");
+		sb.append("1. ХАЛТУРА И БРЕД = МОМЕНТАЛЬНЫЙ РАЗНОС И СЛИВ: каждая строка ДОЛЖНА по смыслу вести к своему слову-цели, рифмоваться и иметь панч/мысль!\n");
+		sb.append("   Если игрок нёс бессвязную чушь и тупо прилепил нужное слово в конце («шкаф помидор ТРОН / телефон куртка ЗАКОН») — это позор и 100% проигрыш (team_score 1..3, winner ОБЯЗАТЕЛЬНО \"vadim\") — разнеси его за это в пух и прах!\n");
+		sb.append("2. Тишина, мычание, повторение «бла-бла / раз-два», мимо бита или слив хотя бы ОДНОГО участника команды — победа \"vadim\", а виновного хуесось без жалости (только по его рэпу, подаче и строкам!).\n");
+		sb.append("3. Отдавай победу \"team\" ТОЛЬКО если команда реально выдала связные, рифмованные, смешные или злые панчи и перебила Вадима. Но даже при победе команды оставайся дерзким, без соплей и похвалы «молодцы ребята» — оценивай как злой ветеран баттлов.\n");
+		sb.append("4. Мат, чёрный юмор и оскорбления Вадима со стороны игроков — это НОРМА и жирный плюс к подаче, за мат НЕ снижай!\n");
+		sb.append("5. ОБЯЗАТЕЛЬНО покажи, что ты РЕАЛЬНО СЛУШАЛ их аудио: в \"roast\" или \"comment\" привяжись к КОНКРЕТНОМУ косяку или фразе, которую реально услышал (например, процитируй кривую строку, отметь, какое слово проебали или где затупили/промолчали).\n");
+		sb.append("6. В \"worst\" укажи ТОЧНЫЙ ник худшего игрока (кто больше всех облажался).\n");
+		sb.append("7. В \"roast\" напиши короткий, максимально злой и смешной разнос худшего игрока без цензуры (10–22 слова, до 170 символов) — прямо по делу, за что именно он обосрался в этом раунде.\n");
+		sb.append("8. В \"comment\" напиши хлёсткий вердикт судьи по всему раунду в твоём агрессивном стиле (1–2 коротких предложения, до 170 символов), чётко совпадающий с winner.\n");
+		sb.append("9. Оценки team_score и vadim_score (1..10) должны строго совпадать с winner (если победил team — team_score > vadim_score; если vadim — vadim_score > team_score).\n");
 		sb.append("Верни ТОЛЬКО валидный JSON без markdown:\n");
 		sb.append("{\"winner\":\"team\" или \"vadim\",\"team_score\":1..10,\"vadim_score\":1..10,\"mvp\":\"точный_ник\",\"worst\":\"точный_ник\",\"comment\":\"...\",\"roast\":\"...\"}");
 		return sb.toString();
@@ -1170,7 +1174,7 @@ public final class Room6Judge {
 		String model = (!cfg.model().isEmpty() && !cfg.model().equalsIgnoreCase("lite")) ? cfg.model() : "llama-3.3-70b-versatile";
 		JsonObject root = new JsonObject();
 		root.addProperty("model", model);
-		root.addProperty("temperature", 0.35);
+		root.addProperty("temperature", 0.65);
 		JsonObject rf = new JsonObject();
 		rf.addProperty("type", "json_object");
 		root.add("response_format", rf);
@@ -1244,7 +1248,7 @@ public final class Room6Judge {
 		contents.add(content);
 		JsonObject genCfg = new JsonObject();
 		genCfg.addProperty("responseMimeType", "application/json");
-		genCfg.addProperty("temperature", 0.35);
+		genCfg.addProperty("temperature", 0.65);
 
 		JsonArray safety = new JsonArray();
 		for (String cat : new String[] {
@@ -1351,4 +1355,5 @@ public final class Room6Judge {
 
 	private static int clamp10(int v) { return Math.max(0, Math.min(10, v)); }
 	private static String shortErr(String s) { return s == null ? "" : (s.length() > 220 ? s.substring(0, 220) : s); }
+	private static String trimUtf(String s, int max) { return s == null ? "" : (s.length() > max ? s.substring(0, max) : s); }
 }
