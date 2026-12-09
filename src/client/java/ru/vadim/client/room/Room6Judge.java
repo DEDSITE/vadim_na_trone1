@@ -1166,14 +1166,13 @@ public final class Room6Judge {
 			}
 			JsonObject obj = extractJson(jsonText);
 			boolean teamWon = "team".equalsIgnoreCase(str(obj, "winner", "vadim"));
-			int tScore = clamp10(num(obj, "team_score", teamWon ? 8 : 4));
-			int vScore = clamp10(num(obj, "vadim_score", teamWon ? 5 : 8));
-			if (teamWon && tScore <= vScore) { if (vScore >= 10) vScore = 9; tScore = vScore + 1; }
-			if (!teamWon && vScore <= tScore) { if (tScore >= 10) tScore = 9; vScore = tScore + 1; }
+			int vScore = 6; // Вадим гарантированно получает ровно 6/10 за свой куплет
+			int rawTeam = clamp10(num(obj, "team_score", teamWon ? 7 : 4));
+			int tScore = teamWon ? Math.max(7, rawTeam) : Math.min(5, Math.max(1, rawTeam));
 			String mvp = str(obj, "mvp", clips.isEmpty() ? "MC" : clips.get(0).name);
 			String worst = str(obj, "worst", clips.isEmpty() ? "MC" : clips.get(clips.size() - 1).name);
-			String comment = trimUtf(str(obj, "comment", teamWon ? "Окей, разъебали Вадима на этом бите!" : "Вадим переехал команду по биту, полная халтура."), 250);
-			String roast = trimUtf(str(obj, "roast", teamWon ? "Вадим, тебя только что уделали на твоей же сцене, слезай с трона!" : "промямлил полную хрень в микрофон и слил раунд"), 250);
+			String comment = trimUtf(str(obj, "comment", teamWon ? "Зал взорвался — Вадима в щепки разнесли на его же бите!" : "Вадим на своих стабильных 6/10 спокойно переехал этот слабый заход."), 250);
+			String roast = trimUtf(str(obj, "roast", teamWon ? "Вадим, тебя только что уделали на твоей же сцене — слазь с трона, позорище!" : "промямлил полную хрень в микрофон и слил раунд"), 250);
 			sendVerdict(new HubPayloads.Room6JudgeVerdict(round, true, teamWon, tScore, vScore, mvp, worst, comment, roast, ""));
 		} catch (Throwable t) {
 			VadimNaTrone.LOG.warn("[judge] Сбой ИИ-судьи в раунде {}: {}", round, t.toString());
@@ -1184,10 +1183,10 @@ public final class Room6Judge {
 
 	private static String buildPrompt(String vadimVerse, List<PlayerClip> clips, List<String> transcripts) {
 		StringBuilder sb = new StringBuilder();
-		sb.append("Ты — МАКСИМАЛЬНО АГРЕССИВНЫЙ, дерзкий и злой судья андеграундного рэп-баттла без цензуры (как на самом жёстком Versus) в комедийной игре «Вадим на Троне».\n");
-		sb.append("ТВОЙ СТИЛЬ РЕЧИ: жёсткий, без цензуры, с живым русским матом, уличным сленгом и угарной прожаркой — ВСЕГДА, независимо от победителя! Если слили игроки — беспощадно хуесосишь их. Если победили игроки — без соплей отдаёшь им раунд и жёстко обсираешь Вадима за то, что его уделали.\n");
-		sb.append("НО СУДИ ЧЕСТНО И АДЕКВАТНО ДЛЯ ЖИВОГО ФРИСТАЙЛА! Игроки импровизируют ВЖИВУЮ за 9 секунд на 4 случайных слова-рифмы, а MC Вадим читает шаблонные заготовки. Уровень Вадима — 5/10.\n\n");
-		sb.append("Заготовленный куплет MC Вадима в этом раунде (базовый уровень 5/10):\n").append(vadimVerse).append("\n\n");
+		sb.append("Ты — МАКСИМАЛЬНО АГРЕССИВНЫЙ, дерзкий и остроумный судья андеграундного рэп-баттла без цензуры (как на самом злом Versus) в комедийной игре «Вадим на Троне».\n");
+		sb.append("ТВОЙ СТИЛЬ РЕЧИ: жёсткий, без цензуры, с живым русским матом, уличным сленгом и угарными образами — ВСЕГДА, при любом исходе! Если слили игроки — беспощадно хуесосишь их. Если победили игроки — не пиши пресных шаблонов: устрой яркую, угарную прожарку Вадима и дерзко разбери панч игроков, чтобы зал орал!\n");
+		sb.append("СУДИ ЧЕСТНО, НО ПРИДИРЧИВО (ЧУТЬ СТРОЖЕ СРЕДНЕГО): игроки импровизируют ВЖИВУЮ за 9 секунд на 4 заданных слова-рифмы, а MC Вадим всегда стабильно выдаёт ровно 6/10.\n\n");
+		sb.append("Заготовленный куплет MC Вадима в этом раунде (ГАРАНТИРОВАННАЯ ОЦЕНКА ВАДИМА: строго vadim_score = 6):\n").append(vadimVerse).append("\n\n");
 		sb.append("Участники команды (каждому даны 4 заданных слова-рифмы, по 1 на строку):\n");
 		for (int i = 0; i < clips.size(); i++) {
 			PlayerClip c = clips.get(i);
@@ -1201,26 +1200,28 @@ public final class Room6Judge {
 			}
 			sb.append("\n");
 		}
-		sb.append("\nЧЕСТНЫЕ ПРАВИЛА ОЦЕНКИ (разделяй ХАЛТУРУ и НОРМАЛЬНЫЙ ЖИВОЙ ФРИСТАЙЛ!):\n");
-		sb.append("1. КОГДА ПОБЕЖДАЕТ \"vadim\" (team_score 1..4, vadim_score 6..8) — ЖЁСТКО РАЗНОСИ ИГРОКА:\n");
-		sb.append("   - Игрок промолчал, промямлил полную неразборчивую кашу или заглох на половине раунда;\n");
-		sb.append("   - Пропустил 2 или больше заданных слов из 4 (не назвал их вообще);\n");
-		sb.append("   - Нёс откровенный бессвязный бред ради последнего слова («шкаф помидор ТРОН / телефон куртка ЗАКОН / раз-два-три МАЙК»);\n");
-		sb.append("   - В команде из нескольких человек кто-то откровенно промолчал или слил халтурой.\n");
-		sb.append("2. КОГДА ПОБЕЖДАЕТ \"team\" (team_score 6..9, vadim_score 4..5) — ОТДАВАЙ РАУНД КОМАНДЕ И ПРОЖАРЬ ВАДИМА:\n");
-		sb.append("   - Игрок реально зачитал вживую 3–4 ОСМЫСЛЕННЫЕ фразы/строки, вставил хотя бы 3 из 4 заданных слов (или все 4), есть хоть какой-то наезд на Вадима, шутка, мат, панч или уверенная подача.\n");
-		sb.append("   - ПОМНИ: это живой экспромт в микрофон за 9 секунд! Простые/квадратные рифмы, разговорные связки, небольшие запинки, одышка или шероховатый ритм — ЭТО НОРМА, за них НЕ СЛИВАЙ и НЕ пиши «детсадовская хуета»!\n");
-		sb.append("   - Если игрок сходу выдал угарный или злой панч (про Вадима, его рэп, мамку, трон, бит и т.д.) и попал в слова — смело ставь 7..9/10 и отдавай \"team\"!\n");
-		sb.append("3. Мат, чёрный юмор, абсурдные шутки и наезды на Вадима — это ЖИРНЫЙ ПЛЮС, никогда не снижай за грубость.\n");
-		sb.append("4. В аудио нет минусовки (только голос игрока) — НЕ придумывай, что он «мимо бита», если он просто нормально читает в темпе.\n");
-		sb.append("5. ОБЯЗАТЕЛЬНО покажи, что ты РЕАЛЬНО СЛУШАЛ аудио: процитируй конкретную удачную строчку/панч (если победила команда) или конкретный косяк/проёбанное слово (если победил Вадим).\n");
-		sb.append("6. В \"roast\" (10–22 слова, до 170 символов, МАКСИМАЛЬНО агрессивно и без цензуры):\n");
+		sb.append("\nПРАВИЛА ОЦЕНКИ (ВАДИМ ВСЕГДА = 6/10, НИЧЬИХ 6:6 НЕ БЫВАЕТ!):\n");
+		sb.append("1. КОГДА ПОБЕЖДАЕТ \"vadim\" (team_score 1..5, vadim_score строго 6) — ЖЁСТКО РАЗНОСИ ИГРОКА:\n");
+		sb.append("   - Игрок промолчал, промямлил неразборчивую кашу или заглох на половине раунда (1..2/10);\n");
+		sb.append("   - Нёс откровенный бессвязный бред ради последнего слова («раз-два удвоить / шкаф помидор ТРОН / список покупок») (1..3/10);\n");
+		sb.append("   - Пропустил 2+ заданных слов из 4 — автоматический слив (2..4/10);\n");
+		sb.append("   - Пропустил 1 слово И при этом остальные 3 строки вышли вялыми/слабыми, ИЛИ просто скучно и беззубо проговорил 3–4 банальные фразы «для галочки» без панча, энергии и наезда — это 5/10, ЧУТЬ НЕ ДОТЯНУЛ до 6/10 Вадима → побеждает \"vadim\"!\n");
+		sb.append("   - В команде из нескольких человек один участник откровенно промолчал или слил раунд халтурой.\n");
+		sb.append("2. КОГДА ПОБЕЖДАЕТ \"team\" (team_score 7..10, vadim_score строго 6) — ЯРКАЯ ПОБЕДА + УГАРНАЯ ПРОЖАРКА ВАДИМА:\n");
+		sb.append("   - Игрок уверенно зачитал вживую осмысленные строчки, чётко вставил все 4 заданных слова (или минимум 3 слова, если при этом реально угарный/жёсткий панч и качовая подача!), и в тексте есть реальный панч, смешной образ, наезд на Вадима или злой мат — тогда 7..10/10 и победа \"team\"!\n");
+		sb.append("   - Помни, что это живой экспромт за 9 секунд: простые рифмы или лёгкая запинка простительны, если строки реально цепляют и смешные; но совсем пресная/сырая читка без панча не перебивает 6/10 Вадима.\n");
+		sb.append("3. Мат, чёрный юмор, абсурдные шутки и наезды на Вадима — ЖИРНЫЙ ПЛЮС к оценке, никогда не снижай за грубость.\n");
+		sb.append("4. В аудио нет минусовки (только голос игрока) — НЕ выдумывай, что он «мимо бита», если он нормально читает в темпе.\n");
+		sb.append("5. ОБЯЗАТЕЛЬНО покажи, что ты РЕАЛЬНО СЛУШАЛ аудио: процитируй или обыграй конкретную услышанную строчку/панч (при победе команды) либо конкретный проёб/пропущенное слово (при победе Вадима).\n");
+		sb.append("6. В \"roast\" (12–24 слова, до 185 символов, МАКСИМАЛЬНО ярко, смешно и без цензуры — это покажут на ГЛАВНОМ ЭКРАНЕ!):\n");
 		sb.append("   - если winner=\"vadim\" — беспощадно хуесось худшего игрока (\"worst\") за конкретный проёб;\n");
-		sb.append("   - если winner=\"team\" — жёстко и угарно прожарь ВАДИМА за то, что его раскатали на его же сцене, упомянув панч игрока!\n");
-		sb.append("7. В \"comment\" (1–2 коротких предложения, до 170 символов) — хлёсткий, дерзкий вердикт судьи без соплей, чётко совпадающий с winner.\n");
-		sb.append("8. Оценки team_score и vadim_score (1..10) должны строго совпадать с winner (team: team_score > vadim_score; vadim: vadim_score > team_score).\n");
+		sb.append("   - если winner=\"team\" — НЕ пиши банальщину! Подхвати самую угарную фразу/образ игрока и добей ВАДИМА яркой, смешной, злой метафорой или панчем от себя (так, чтобы компания в голос заржала!).\n");
+		sb.append("7. В \"comment\" (1–2 коротких предложения, до 185 символов) — живой, дерзкий разбор судьи со сцены:\n");
+		sb.append("   - при winner=\"team\": НЕ пиши унылое «игрок назвал 4 слова, раунд команде»! Выдели лучший панч игрока, дерзко респектни с уличной подачей (можно слегка подколоть, если где-то замялся) и добей Вадима!\n");
+		sb.append("   - при winner=\"vadim\": хлёстко объясни, почему Вадим на своих 6/10 переехал команду.\n");
+		sb.append("8. СТРОГО: \"vadim_score\" ВСЕГДА равен 6. При winner=\"team\" ставь team_score 7..10; при winner=\"vadim\" ставь team_score 1..5. НЕ используй обратные слэши \\ внутри текста.\n");
 		sb.append("Верни ТОЛЬКО валидный JSON без markdown:\n");
-		sb.append("{\"winner\":\"team\" или \"vadim\",\"team_score\":1..10,\"vadim_score\":1..10,\"mvp\":\"точный_ник\",\"worst\":\"точный_ник\",\"comment\":\"...\",\"roast\":\"...\"}");
+		sb.append("{\"winner\":\"team\" или \"vadim\",\"team_score\":1..10,\"vadim_score\":6,\"mvp\":\"точный_ник\",\"worst\":\"точный_ник\",\"comment\":\"...\",\"roast\":\"...\"}");
 		return sb.toString();
 	}
 
@@ -1332,7 +1333,7 @@ public final class Room6Judge {
 		root.add("generationConfig", genCfg);
 		root.add("safetySettings", safety);
 
-		GeminiCallResult res = sendGeminiWithFallback(cfg, root.toString(), Duration.ofSeconds(24), true);
+		GeminiCallResult res = sendGeminiWithFallback(cfg, root.toString(), Duration.ofSeconds(20), true);
 		return extractGeminiText(JsonParser.parseString(res.body()).getAsJsonObject());
 	}
 
@@ -1409,7 +1410,76 @@ public final class Room6Judge {
 	private static JsonObject extractJson(String raw) {
 		int a = raw.indexOf('{'), b = raw.lastIndexOf('}');
 		String clean = (a >= 0 && b > a) ? raw.substring(a, b + 1) : raw;
-		return JsonParser.parseString(clean).getAsJsonObject();
+		try {
+			return JsonParser.parseString(clean).getAsJsonObject();
+		} catch (Throwable firstErr) {
+			String repaired = sanitizeJsonEscapes(clean);
+			try {
+				return JsonParser.parseString(repaired).getAsJsonObject();
+			} catch (Throwable secondErr) {
+				JsonObject fb = fallbackRegexJson(repaired);
+				if (fb != null) return fb;
+				throw firstErr instanceof RuntimeException re ? re : new RuntimeException(firstErr);
+			}
+		}
+	}
+
+	/** Чинит битые escape-последовательности (битый unicode-escape от Gemini) и сырые переносы внутри JSON-строк. */
+	private static String sanitizeJsonEscapes(String s) {
+		StringBuilder out = new StringBuilder(s.length() + 16);
+		boolean inStr = false;
+		for (int i = 0; i < s.length(); i++) {
+			char ch = s.charAt(i);
+			if (!inStr) {
+				out.append(ch);
+				if (ch == '"') inStr = true;
+				continue;
+			}
+			if (ch == '"') {
+				inStr = false;
+				out.append(ch);
+			} else if (ch == '\r' || ch == '\n' || ch == '\t') {
+				out.append(' ');
+			} else if (ch == '\\') {
+				if (i + 1 >= s.length()) continue;
+				char nx = s.charAt(i + 1);
+				if (nx == '"' || nx == '\\' || nx == '/' || nx == 'b' || nx == 'f' || nx == 'n' || nx == 'r' || nx == 't') {
+					out.append('\\').append(nx);
+					i++;
+				} else if (nx == 'u' && i + 5 < s.length()
+						&& isHex(s.charAt(i + 2)) && isHex(s.charAt(i + 3))
+						&& isHex(s.charAt(i + 4)) && isHex(s.charAt(i + 5))) {
+					out.append(s, i, i + 6);
+					i += 5;
+				} else {
+					// Битый escape-символ — выбрасываем лишний слэш, чтобы Gson не падал!
+					if (nx == 'u') i++;
+				}
+			} else if (ch >= 0x20) {
+				out.append(ch);
+			}
+		}
+		return out.toString();
+	}
+
+	private static boolean isHex(char c) {
+		return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+	}
+
+	private static JsonObject fallbackRegexJson(String s) {
+		Matcher mw = Pattern.compile("\"winner\"\\s*:\\s*\"([^\"]+)\"").matcher(s);
+		if (!mw.find()) return null;
+		JsonObject o = new JsonObject();
+		o.addProperty("winner", mw.group(1));
+		for (String numKey : new String[] { "team_score", "vadim_score" }) {
+			Matcher mn = Pattern.compile("\"" + numKey + "\"\\s*:\\s*(\\d+)").matcher(s);
+			if (mn.find()) o.addProperty(numKey, Integer.parseInt(mn.group(1)));
+		}
+		for (String strKey : new String[] { "mvp", "worst", "comment", "roast" }) {
+			Matcher ms = Pattern.compile("\"" + strKey + "\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"").matcher(s);
+			if (ms.find()) o.addProperty(strKey, ms.group(1).replace("\\\"", "\""));
+		}
+		return o;
 	}
 
 	private static String str(JsonObject o, String k, String def) {

@@ -75,9 +75,9 @@ public final class Room6Battle {
 	public static final int PLAYERS_START_BEAT = VADIM_START_BEAT + VADIM_LINES * BEATS_PER_LINE; // 24
 	public static final double RECOGNITION_GRACE_SEC = 2.0; // запас на задержку старта Windows-аудио по Radmin + дочитывание 4-й строки Vosk!
 
-	/** Честный порог для локального Vosk (без ложных проигрышей от ошибок 44-МБ модели; смысл и бред оценивает ИИ-судья). */
-	public static final double BOSS_WIN_THRESHOLD = 0.62;
-	public static final double BOSS_MIN_PLAYER_FLOOR = 0.35;
+	/** Честный порог для локального Vosk (чуть строже среднего; смысл и панчи оценивает ИИ-судья). */
+	public static final double BOSS_WIN_THRESHOLD = 0.66;
+	public static final double BOSS_MIN_PLAYER_FLOOR = 0.40;
 
 	public static final int VERDICT_TICKS = 140; // 7.0 сек показ вердикта
 	public static final int DEFEAT_TICKS = 150;  // 7.5 сек экран поражения
@@ -226,7 +226,7 @@ public final class Room6Battle {
 					String body = bar >= 0 ? line.substring(bar + 1).trim() : line;
 					List<String> words = new ArrayList<>();
 					for (String raw : body.split("\\s+")) {
-						String clean = raw.replace("*", "").trim();
+						String clean = raw.replace("*", "").replace("~", "").trim();
 						if (clean.length() >= 3 && clean.length() <= 11 && !clean.contains("-")) {
 							words.add(clean.toUpperCase());
 						}
@@ -559,7 +559,7 @@ public final class Room6Battle {
 					recalcTeamAcc();
 					subPhase = SUB_JUDGING;
 					subTick = 0;
-					subDuration = 620; // до 31 сек при живом ИИ-судье (Gemini/Groq), ~2 сек в офлайн-режиме Vosk
+					subDuration = 700; // до 35 сек при живом ИИ-судье (хватает даже на 2 модели подряд), ~2 сек в офлайн-режиме Vosk
 					relaySent = false;
 					judgeWaitTicks = 0;
 					Room6.setBossAndCrowd(VadimBossEntity.POSE_IDLE, CrowdMemberEntity.MOOD_GROOVE);
@@ -574,10 +574,10 @@ public final class Room6Battle {
 				if (!relaySent && (allArrived || judgeWaitTicks >= 36)) {
 					relaySent = true;
 					if (!dispatchToNextJudge(l)) {
-						judgeWaitTicks = 595;
+						judgeWaitTicks = 675;
 					}
 				}
-				if (relaySent && judgeWaitTicks >= 615) {
+				if (relaySent && judgeWaitTicks >= 695) {
 					if (!dispatchToNextJudge(l)) finishLocalJudge(l);
 					else judgeWaitTicks = 40;
 				}
@@ -775,16 +775,19 @@ public final class Room6Battle {
 			}
 		}
 		String roast;
-		if (!worstReason.isEmpty()) {
+		if (teamWon) {
+			roast = "Вадим, тебя только что переехали на твоей же сцене (" + statsLine + ") — слазь с трона!";
+		} else if (!worstReason.isEmpty()) {
 			roast = worstReason + " (" + statsLine + ")";
 		} else if (!missed.isEmpty()) {
 			roast = "мимо рифм «" + String.join("», «", missed.subList(0, Math.min(2, missed.size()))) + "» (" + statsLine + ")";
 		} else {
-			roast = "не дотянул до порога Босса (" + statsLine + ")";
+			roast = "не дотянул до 6/10 Вадима (" + statsLine + ")";
 		}
-		String comment = teamWon ? "Разнесли сцену! " + statsLine : roast;
-		int tScore = Math.max(1, Math.min(10, (int) Math.round(teamEff * 10.0)));
-		int vScore = teamWon ? Math.max(1, tScore - 2) : Math.min(10, Math.max(7, tScore + 2));
+		String comment = teamWon ? "Зал ревёт — команда разнесла Вадима! " + statsLine : roast;
+		int vScore = 6;
+		int rawT = (int) Math.round(teamEff * 10.0);
+		int tScore = teamWon ? Math.max(7, Math.min(10, rawT)) : Math.max(1, Math.min(5, rawT));
 		applyVerdict(l, teamWon, bestName, worstName, comment, roast, false, tScore, vScore);
 	}
 
@@ -799,7 +802,7 @@ public final class Room6Battle {
 
 		if (teamWon) {
 			teamPts++;
-			verdictComment = comment;
+			verdictComment = (roast != null && !roast.isEmpty()) ? roast : comment;
 			Room6.setBossAndCrowd(VadimBossEntity.POSE_IDLE, CrowdMemberEntity.MOOD_HYPE);
 			Room6Lights.burstStageFx(l, 70, 45);
 			l.sendParticles(ParticleTypes.TOTEM_OF_UNDYING, Room6Arena.CX + 0.5, Room6Arena.FLOOR + 3.5, Room6Arena.CZ + 2.5, 45, 3.5, 1.5, 2.5, 0.2);

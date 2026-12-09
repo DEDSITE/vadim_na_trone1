@@ -1076,10 +1076,12 @@ public final class Room6BattleClient {
 		drawCenteredScaled(g, font, sans(title), bx + bw / 2f, by + 11, 1.30f, teamWon ? COL_ICE : COL_RED);
 
 		if (teamWon) {
-			int deg = degrees(shownAcc);
-			String dTxt = (deg > 0 ? "+" : (deg < 0 ? "−" : "")) + Math.abs(deg) + "°";
-			drawCenteredScaled(g, font, mono("СЧЁТ " + teamPts + " : " + vadimPts + "  ·  " + dTxt + "  ·  MVP: " + verdictMvp),
-					bx + bw / 2f, by + 35, 0.85f, COL_GOLD);
+			String mvpName = verdictMvp.isEmpty() ? "КОМАНДА" : verdictMvp.toUpperCase();
+			g.fill(bx + 12, by + 31, bx + bw - 12, by + 51, 0xFF0E2B3A);
+			g.fill(bx + 12, by + 31, bx + bw - 12, by + 32, COL_PLAYER);
+			g.fill(bx + 12, by + 50, bx + bw - 12, by + 51, COL_PLAYER);
+			drawCenteredFit(g, font, sans("MVP " + mvpName + " РАЗНЁС ВАДИМА! · СЧЁТ " + teamPts + " : " + vadimPts),
+					bx + bw / 2f, by + 36, bw - 32, 0.96f, COL_GOLD, true);
 		} else {
 			g.fill(bx + 12, by + 31, bx + bw - 12, by + 51, 0xFF3E1018);
 			g.fill(bx + 12, by + 31, bx + bw - 12, by + 32, COL_RED);
