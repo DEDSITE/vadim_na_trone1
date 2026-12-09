@@ -559,7 +559,7 @@ public final class Room6Battle {
 					recalcTeamAcc();
 					subPhase = SUB_JUDGING;
 					subTick = 0;
-					subDuration = 510; // до 25.5 сек при живом ИИ-судье (Gemini/Groq), ~2 сек в офлайн-режиме Vosk
+					subDuration = 620; // до 31 сек при живом ИИ-судье (Gemini/Groq), ~2 сек в офлайн-режиме Vosk
 					relaySent = false;
 					judgeWaitTicks = 0;
 					Room6.setBossAndCrowd(VadimBossEntity.POSE_IDLE, CrowdMemberEntity.MOOD_GROOVE);
@@ -574,10 +574,10 @@ public final class Room6Battle {
 				if (!relaySent && (allArrived || judgeWaitTicks >= 36)) {
 					relaySent = true;
 					if (!dispatchToNextJudge(l)) {
-						judgeWaitTicks = 485;
+						judgeWaitTicks = 595;
 					}
 				}
-				if (relaySent && judgeWaitTicks >= 505) {
+				if (relaySent && judgeWaitTicks >= 615) {
 					if (!dispatchToNextJudge(l)) finishLocalJudge(l);
 					else judgeWaitTicks = 40;
 				}
@@ -829,9 +829,9 @@ public final class Room6Battle {
 						.append(Component.literal(comment).withStyle(ChatFormatting.WHITE))
 				: null;
 		Component lineRoast = (roast != null && !roast.isEmpty() && !roast.equals(comment))
-				? Component.literal((teamWon ? "» Подкол (" : "» Разнос (") + verdictWorst + "): ")
-						.withStyle(ChatFormatting.RED, ChatFormatting.BOLD)
-						.append(Component.literal(roast).withStyle(ChatFormatting.LIGHT_PURPLE))
+				? Component.literal(teamWon ? "» Прожарка Вадима: " : ("» Разнос (" + verdictWorst + "): "))
+						.withStyle(teamWon ? ChatFormatting.GOLD : ChatFormatting.RED, ChatFormatting.BOLD)
+						.append(Component.literal(roast).withStyle(teamWon ? ChatFormatting.AQUA : ChatFormatting.LIGHT_PURPLE))
 				: null;
 		for (ServerPlayer sp : Room6.playersInRoom6(l)) {
 			sp.displayClientMessage(header, false);
