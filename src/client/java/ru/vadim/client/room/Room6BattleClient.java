@@ -220,7 +220,7 @@ public final class Room6BattleClient {
 					})))
 					.then(ClientCommandManager.literal("clear").executes(c -> {
 						Room6Judge.setApiKey("");
-						c.getSource().sendFeedback(Component.literal("[ИИ-судья] Ключ удалён — работает локальный Vosk.").withStyle(ChatFormatting.YELLOW));
+						c.getSource().sendFeedback(Component.literal("[ИИ-судья] Свой ключ удалён — работает встроенный релей-сервер.").withStyle(ChatFormatting.GREEN));
 						return 1;
 					}))
 					.then(ClientCommandManager.literal("proxy").then(ClientCommandManager.argument("hostPort", StringArgumentType.greedyString()).executes(c -> {

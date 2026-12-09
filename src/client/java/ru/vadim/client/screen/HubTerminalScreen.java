@@ -51,20 +51,23 @@ public final class HubTerminalScreen extends Screen {
 		this.partyConnected = partyConnected;
 		this.keyText = Room6Judge.apiKey();
 		this.proxyText = (Room6Judge.proxyType() == Room6Judge.ProxyType.OFF) ? "" : Room6Judge.proxySpec();
-		this.verifiedOk = !this.keyText.isEmpty();
+		this.verifiedOk = Room6Judge.isReady();
 		resetIdleStatus();
 	}
 
 	private void resetIdleStatus() {
 		if (!keyText.trim().isEmpty()) {
 			statusKind = 0;
-			statusText = "Данные заполнены. Нажми «ПРОВЕРИТЬ» или «ГОТОВО».";
+			statusText = "Указан свой ключ. Нажми «ПРОВЕРИТЬ» или «ГОТОВО».";
+		} else if (Room6Judge.usingBuiltinRelay()) {
+			statusKind = 2;
+			statusText = "[OK] Встроенный сигнал уже активен — вводить ничего не нужно!";
 		} else if (partyConnected) {
 			statusKind = 2;
 			statusText = "[OK] Сигнал уже подключён другим игроком — вводить ничего не нужно.";
 		} else {
 			statusKind = 0;
-			statusText = "Вставь ключ доступа и нажми «ПРОВЕРИТЬ».";
+			statusText = "Оставь пустым (встроенный сигнал) или вставь свой ключ.";
 		}
 	}
 
@@ -72,7 +75,7 @@ public final class HubTerminalScreen extends Screen {
 	private int panelTop() { return Math.max(10, (height - PH) / 2); }
 
 	private boolean isSignalConnected() {
-		return verifiedOk || (partyConnected && keyText.trim().isEmpty());
+		return verifiedOk || (keyText.trim().isEmpty() && (partyConnected || Room6Judge.isReady()));
 	}
 
 	private void runCheck() {
@@ -154,20 +157,20 @@ public final class HubTerminalScreen extends Screen {
 		g.fill(x - 1, y - 1, x + CW + 1, y + 20, 0xFF33271C);
 		g.fill(x, y, x + CW, y + 19, 0xFF17120E);
 		g.fill(x, y, x + 3, y + 19, 0xFFD4A44C);
-		String desc = (!keyText.trim().isEmpty() || !partyConnected)
-				? "Достаточно заполнить одному игроку. Остальным трогать не нужно."
-				: "Сигнал уже активен в группе — тебе ничего вводить не нужно.";
+		String desc = keyText.trim().isEmpty()
+				? "Встроенный сигнал работает сам (без VPN). Поля нужны только для запаски."
+				: "Достаточно заполнить одному игроку. Остальным трогать не нужно.";
 		drawFitLeft(g, sans(desc), x + 8, y + 6, CW - 12, 0.76f, 0xFFD8CCB8);
 
 		// Поле 1: КЛЮЧ ДОСТУПА
 		y += 27;
 		drawFitLeft(g, sans("1. КЛЮЧ ДОСТУПА"), x, y, 160, 0.82f, 0xFFEFE5D5);
-		drawRightScaled(g, mono("(обязательно)"), x + CW, y + 1, 0.70f, 0xFF9A8C7A);
+		drawRightScaled(g, mono("(необязательно)"), x + CW, y + 1, 0.70f, 0xFF9A8C7A);
 
 		y += 12;
 		int pasteW = 54, clrW = 18, gap = 4;
 		int fieldW = CW - pasteW - clrW - gap * 2;
-		drawTextField(g, x, y, fieldW, 20, keyText, "Вставь ключ сюда...", focused == FIELD_KEY, true);
+		drawTextField(g, x, y, fieldW, 20, keyText, "Оставь пустым (работает сам)...", focused == FIELD_KEY, true);
 		drawSmallBtn(g, x + fieldW + gap, y, pasteW, 20, "Вставить", false, mx, my);
 		drawSmallBtn(g, x + fieldW + gap + pasteW + gap, y, clrW, 20, "X", true, mx, my);
 

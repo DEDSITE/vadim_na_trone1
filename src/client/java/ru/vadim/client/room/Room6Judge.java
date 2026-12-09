@@ -89,13 +89,18 @@ public final class Room6Judge {
 
 	private record RuntimeCfg(String key, String customUrl, String model, ParsedProxy proxy) {
 		String provider() {
-			if (key.isEmpty()) return "offline";
+			if (customUrl.equalsIgnoreCase("offline")) return "offline";
+			if (key.isEmpty()) return "relay";
 			if (!customUrl.isEmpty()) return "custom";
 			if (key.startsWith("gsk_")) return "groq";
 			if (key.startsWith("AIza")) return "gemini";
 			return "openai";
 		}
 	}
+
+	/** Встроенный релей-сервер на Netlify (ключ спрятан на сервере — друзьям не нужны ни VPN, ни прокси, ни ключ!). */
+	public static final String BUILTIN_RELAY_URL = "https://vadim-judge-relay.netlify.app/api/judge";
+	private static final String BUILTIN_RELAY_TOKEN = "vnt-r6-8c4f2e91a7b3d605f1e4c8a29b7d3e60";
 
 	private static final Path CONFIG_PATH = FabricLoader.getInstance().getConfigDir().resolve("vadim-judge.properties");
 	private static final Pattern GEMINI_VER = Pattern.compile("gemini-(\\d+)(?:\\.(\\d+))?");
@@ -184,7 +189,8 @@ public final class Room6Judge {
 		}
 	}
 
-	public static boolean isReady() { return !apiKey.isEmpty(); }
+	public static boolean isReady() { return !customUrl.equalsIgnoreCase("offline"); }
+	public static boolean usingBuiltinRelay() { return apiKey.isEmpty() && !customUrl.equalsIgnoreCase("offline"); }
 	public static String apiKey() { return apiKey; }
 	public static String micName() { return micName; }
 	public static ProxyType proxyType() { return proxyType; }
@@ -199,7 +205,8 @@ public final class Room6Judge {
 	public static String providerForKey(String key, String url) {
 		String k = key == null ? "" : key.trim();
 		String u = url == null ? "" : url.trim();
-		if (k.isEmpty()) return "offline";
+		if (u.equalsIgnoreCase("offline")) return "offline";
+		if (k.isEmpty()) return "relay";
 		if (!u.isEmpty()) return "custom";
 		if (k.startsWith("gsk_")) return "groq";
 		if (k.startsWith("AIza")) return "gemini";
@@ -223,6 +230,9 @@ public final class Room6Judge {
 	}
 
 	public static String activeModelHint() {
+		if (providerName().equals("relay")) {
+			return modelOverride.isEmpty() ? "Встроенный сервер (авто)" : ("Встроенный сервер · " + modelOverride);
+		}
 		if (modelOverride.equalsIgnoreCase("lite")) {
 			return discoveredGeminiLiteModel.isEmpty() ? "Flash Lite (авто)" : discoveredGeminiLiteModel;
 		}
@@ -1022,17 +1032,14 @@ public final class Room6Judge {
 	/** Проверка связи из Служебного терминала в Хабе — абсолютно без спойлеров о Комнате 6 / ИИ / баттле! */
 	public static void testHubTerminalAsync(String key, String proxyRaw, Consumer<TestResult> onResult) {
 		String k = key == null ? "" : key.trim();
-		if (k.isEmpty()) {
-			onResult.accept(new TestResult(false, "Сначала вставь ключ доступа."));
-			return;
-		}
 		String p = proxyRaw == null ? "" : proxyRaw.trim();
 		ProxyType pt = p.isEmpty() ? ProxyType.OFF : (detectSchemeType(p) != null ? detectSchemeType(p) : ProxyType.AUTO);
 		long t0 = System.currentTimeMillis();
 		testConfigAsync(k, pt, p, "", true, res -> {
 			if (res.ok()) {
 				long ms = System.currentTimeMillis() - t0;
-				onResult.accept(new TestResult(true, "Сигнал подключён! (" + ms + " мс) Можно жать «ГОТОВО»."));
+				String label = k.isEmpty() ? "Встроенный сигнал работает!" : "Сигнал подключён!";
+				onResult.accept(new TestResult(true, label + " (" + ms + " мс) Можно жать «ГОТОВО»."));
 			} else {
 				onResult.accept(new TestResult(false, sanitizeSpoilerFreeError(res.message(), pt != ProxyType.OFF)));
 			}
@@ -1059,14 +1066,10 @@ public final class Room6Judge {
 		return "Нет связи — включи VPN или вставь прокси.";
 	}
 
-	/** Тест произвольных настроек прямо из окна [K] (можно тестить до сохранения!). */
+	/** Тест произвольных настроек прямо из окна [K] / терминала / чата (при пустом ключе тестит встроенный релей!). */
 	public static void testConfigAsync(String key, ProxyType pType, String pSpec, String model,
 			boolean updateCache, Consumer<TestResult> onResult) {
 		String k = key == null ? "" : key.trim();
-		if (k.isEmpty()) {
-			onResult.accept(new TestResult(false, "Вставь API-ключ (Gemini AIza... или Groq gsk_...)"));
-			return;
-		}
 		String m = model == null ? "" : model.trim();
 		if (m.equalsIgnoreCase("auto") || m.equalsIgnoreCase("default")) m = "";
 		final String finalModel = m;
@@ -1084,7 +1087,18 @@ public final class Room6Judge {
 			try {
 				String prov = cfg.provider();
 				String usedModel;
-				if (prov.equals("gemini")) {
+				if (prov.equals("relay")) {
+					Map<String, String> hdr = new LinkedHashMap<>();
+					hdr.put("Content-Type", "application/json");
+					hdr.put("x-vadim-token", BUILTIN_RELAY_TOKEN);
+					if (!cfg.model().isEmpty() && !cfg.model().equalsIgnoreCase("lite")) {
+						hdr.put("x-gemini-model", cfg.model());
+					}
+					byte[] pingBody = "{\"ping\":true}".getBytes(StandardCharsets.UTF_8);
+					HttpResp r = httpRequest(cfg, "POST", BUILTIN_RELAY_URL, hdr, pingBody, Duration.ofSeconds(16));
+					if (r.status() != 200) throw new RuntimeException(explainHttpError(r.status(), "relay", r.body(), px.enabled()));
+					usedModel = "ВСТРОЕННЫЙ СЕРВЕР";
+				} else if (prov.equals("gemini")) {
 					String body = "{\"contents\":[{\"parts\":[{\"text\":\"Ответь одним словом: ГОТОВ\"}]}]}";
 					GeminiCallResult res = sendGeminiWithFallback(cfg, body, Duration.ofSeconds(8), updateCache);
 					usedModel = "GEMINI · " + res.model();
@@ -1157,8 +1171,19 @@ public final class Room6Judge {
 			RuntimeCfg cfg = currentRuntimeCfg();
 			String prov = cfg.provider();
 			String jsonText;
-			if (prov.equals("gemini")) {
-				jsonText = callGemini(cfg, vadimVerse, clips);
+			if (prov.equals("relay")) {
+				jsonText = callBuiltinRelay(cfg, vadimVerse, clips);
+			} else if (prov.equals("gemini")) {
+				try {
+					jsonText = callGemini(cfg, vadimVerse, clips);
+				} catch (Throwable directErr) {
+					if (!cfg.proxy().enabled()) {
+						VadimNaTrone.LOG.warn("[judge] Прямой Gemini не ответил ({}), пробую встроенный релей...", directErr.toString());
+						jsonText = callBuiltinRelay(cfg, vadimVerse, clips);
+					} else {
+						throw directErr;
+					}
+				}
 			} else if (prov.equals("groq")) {
 				jsonText = callGroq(cfg, vadimVerse, clips);
 			} else {
@@ -1282,8 +1307,8 @@ public final class Room6Judge {
 		return j.has("text") ? j.get("text").getAsString().trim() : "";
 	}
 
-	/** Google Gemini: шлём все WAV-клипы игроков напрямую в актуальную модель Gemini Flash (нативно слушает голос!). */
-	private static String callGemini(RuntimeCfg cfg, String vadimVerse, List<PlayerClip> clips) throws Exception {
+	/** Собирает JSON-запрос Gemini с WAV-аудио всех игроков (общий для прямого Gemini и встроенного релея). */
+	private static String buildGeminiRequestBody(String vadimVerse, List<PlayerClip> clips) {
 		JsonArray parts = new JsonArray();
 		JsonObject p0 = new JsonObject();
 		p0.addProperty("text", buildPrompt(vadimVerse, clips, null) + "\nНиже приложены аудиозаписи игроков по порядку (1.." + clips.size() + "). Прослушай их!");
@@ -1332,8 +1357,32 @@ public final class Room6Judge {
 		root.add("contents", contents);
 		root.add("generationConfig", genCfg);
 		root.add("safetySettings", safety);
+		return root.toString();
+	}
 
-		GeminiCallResult res = sendGeminiWithFallback(cfg, root.toString(), Duration.ofSeconds(20), true);
+	/** Встроенный бесплатный релей-сервер на Netlify (работает в РФ без VPN и без ключа!). */
+	private static String callBuiltinRelay(RuntimeCfg cfg, String vadimVerse, List<PlayerClip> clips) throws Exception {
+		String body = buildGeminiRequestBody(vadimVerse, clips);
+		Map<String, String> hdr = new LinkedHashMap<>();
+		hdr.put("Content-Type", "application/json");
+		hdr.put("x-vadim-token", BUILTIN_RELAY_TOKEN);
+		if (cfg.model().equalsIgnoreCase("lite")) {
+			hdr.put("x-prefer-lite", "1");
+		} else if (!cfg.model().isEmpty()) {
+			hdr.put("x-gemini-model", cfg.model());
+		}
+		long t0 = System.currentTimeMillis();
+		HttpResp resp = httpRequest(cfg, "POST", BUILTIN_RELAY_URL, hdr, body.getBytes(StandardCharsets.UTF_8), Duration.ofSeconds(32));
+		if (resp.status() != 200) {
+			throw new RuntimeException(explainHttpError(resp.status(), "relay", resp.body(), cfg.proxy().enabled()));
+		}
+		VadimNaTrone.LOG.info("[judge] Встроенный релей ответил успешно (200 OK, {} мс)", System.currentTimeMillis() - t0);
+		return extractGeminiText(JsonParser.parseString(resp.body()).getAsJsonObject());
+	}
+
+	/** Google Gemini: шлём все WAV-клипы игроков напрямую в актуальную модель Gemini Flash (нативно слушает голос!). */
+	private static String callGemini(RuntimeCfg cfg, String vadimVerse, List<PlayerClip> clips) throws Exception {
+		GeminiCallResult res = sendGeminiWithFallback(cfg, buildGeminiRequestBody(vadimVerse, clips), Duration.ofSeconds(20), true);
 		return extractGeminiText(JsonParser.parseString(res.body()).getAsJsonObject());
 	}
 
