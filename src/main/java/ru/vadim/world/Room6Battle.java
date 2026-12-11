@@ -75,9 +75,9 @@ public final class Room6Battle {
 	public static final int PLAYERS_START_BEAT = VADIM_START_BEAT + VADIM_LINES * BEATS_PER_LINE; // 24
 	public static final double RECOGNITION_GRACE_SEC = 2.0; // запас на задержку старта Windows-аудио по Radmin + дочитывание 4-й строки Vosk!
 
-	/** Честный порог для локального Vosk (чуть строже среднего; смысл и панчи оценивает ИИ-судья). */
-	public static final double BOSS_WIN_THRESHOLD = 0.66;
-	public static final double BOSS_MIN_PLAYER_FLOOR = 0.40;
+	/** Честный порог для локального Vosk (под базу Вадима 7/10; смысл и затупы оценивает ИИ-судья). */
+	public static final double BOSS_WIN_THRESHOLD = 0.70;
+	public static final double BOSS_MIN_PLAYER_FLOOR = 0.45;
 
 	public static final int VERDICT_TICKS = 140; // 7.0 сек показ вердикта
 	public static final int DEFEAT_TICKS = 150;  // 7.5 сек экран поражения
@@ -782,12 +782,12 @@ public final class Room6Battle {
 		} else if (!missed.isEmpty()) {
 			roast = "мимо рифм «" + String.join("», «", missed.subList(0, Math.min(2, missed.size()))) + "» (" + statsLine + ")";
 		} else {
-			roast = "не дотянул до 6/10 Вадима (" + statsLine + ")";
+			roast = "не дотянул до 7/10 Вадима (" + statsLine + ")";
 		}
 		String comment = teamWon ? "Зал ревёт — команда разнесла Вадима! " + statsLine : roast;
-		int vScore = 6;
+		int vScore = 7;
 		int rawT = (int) Math.round(teamEff * 10.0);
-		int tScore = teamWon ? Math.max(7, Math.min(10, rawT)) : Math.max(1, Math.min(5, rawT));
+		int tScore = teamWon ? Math.max(8, Math.min(10, rawT)) : Math.max(1, Math.min(6, rawT));
 		applyVerdict(l, teamWon, bestName, worstName, comment, roast, false, tScore, vScore);
 	}
 
