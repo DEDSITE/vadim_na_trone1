@@ -79,8 +79,8 @@ public final class Room6Battle {
 	public static final double BOSS_WIN_THRESHOLD = 0.70;
 	public static final double BOSS_MIN_PLAYER_FLOOR = 0.45;
 
-	public static final int VERDICT_TICKS = 140; // 7.0 сек показ вердикта
-	public static final int DEFEAT_TICKS = 150;  // 7.5 сек экран поражения
+	public static final int VERDICT_TICKS = 175; // 8.75 сек показ вердикта + анализа судьи перед лицом
+	public static final int DEFEAT_TICKS = 175;  // 8.75 сек финальный разбор поражения от судьи
 
 	/** 5 уникальных куплетов Вадима (по одному на каждый раунд): ровно 4 доли через «~» — 3 текстовые клетки + 4-я доля рифма! */
 	private static final String[][] VADIM_VERSES = {
@@ -223,11 +223,19 @@ public final class Room6Battle {
 					line = line.trim();
 					if (line.isEmpty() || line.startsWith("#")) continue;
 					int bar = line.indexOf('|');
+					if (bar >= 0) {
+						// Берём ТОЛЬКО Тир 1 и Тир 2 — живые нормальные русские слова!
+						// Отсекаем Тир 3 / 3~ / 2~ (заумные книжные слова вроде «пастораль», «семиотика», «скрижаль», «конъюнктивит»).
+						String tier = line.substring(0, bar).trim();
+						if (!tier.equals("1") && !tier.equals("2")) continue;
+					}
 					String body = bar >= 0 ? line.substring(bar + 1).trim() : line;
 					List<String> words = new ArrayList<>();
 					for (String raw : body.split("\\s+")) {
-						String clean = raw.replace("*", "").replace("~", "").trim();
-						if (clean.length() >= 3 && clean.length() <= 11 && !clean.contains("-")) {
+						// Слова с «~» в словаре помечены как редкие/устаревшие — пропускаем!
+						if (raw.contains("~")) continue;
+						String clean = raw.replace("*", "").trim();
+						if (clean.length() >= 3 && clean.length() <= 10 && !clean.contains("-")) {
 							words.add(clean.toUpperCase());
 						}
 					}
@@ -594,7 +602,10 @@ public final class Room6Battle {
 						subTick = 0;
 						subDuration = DEFEAT_TICKS;
 						verdictWorst = mostFrequentFailer();
-						verdictComment = "Вадим забрал баттл " + vadimPts + " : " + teamPts + "! Вставайте к микрофонам для реванша.";
+						String failer = verdictWorst.isEmpty() ? "команда" : verdictWorst;
+						String matchRoast = failer + ", ты сегодня главный спонсор позора — Вадим вытер об вас пол со счётом " + vadimPts + ":" + teamPts + "!";
+						String matchAnalysis = "Разбор баттла: для победы надо стабильно выбивать от 7.5/10 против железных 7/10 Вадима — без «эээ» и пустых фраз. Вставайте к микрофонам на реванш!";
+						verdictComment = "ИТОГ БАТТЛА: ВАДИМ " + vadimPts + " : " + teamPts + " КОМАНДА\n" + matchRoast + "\n" + matchAnalysis;
 						Room6.setBossAndCrowd(VadimBossEntity.POSE_RAGE, CrowdMemberEntity.MOOD_STILL);
 						Room6.soundAllPublic(l, SoundEvents.WITHER_AMBIENT, 0.75f);
 						syncAll(l);
@@ -782,13 +793,27 @@ public final class Room6Battle {
 		} else if (!missed.isEmpty()) {
 			roast = "мимо рифм «" + String.join("», «", missed.subList(0, Math.min(2, missed.size()))) + "» (" + statsLine + ")";
 		} else {
-			roast = "не дотянул до 7/10 Вадима (" + statsLine + ")";
+			roast = "не дотянул до 7.5/10 против Вадима (" + statsLine + ")";
 		}
-		String comment = teamWon ? "Зал ревёт — команда разнесла Вадима! " + statsLine : roast;
-		int vScore = 7;
-		int rawT = (int) Math.round(teamEff * 10.0);
-		int tScore = teamWon ? Math.max(8, Math.min(10, rawT)) : Math.max(1, Math.min(6, rawT));
-		applyVerdict(l, teamWon, bestName, worstName, comment, roast, false, tScore, vScore);
+		String comment = teamWon ? "Зал ревёт — выбили выше 7.5 и разнесли Вадима! " + statsLine : roast;
+		int vScore10 = 70;
+		int rawT10 = (int) (Math.round(teamEff * 20.0) * 5L);
+		int tScore10 = teamWon ? Math.max(75, Math.min(100, rawT10)) : Math.max(10, Math.min(70, rawT10));
+		applyVerdict(l, teamWon, bestName, worstName, comment, roast, false, tScore10, vScore10);
+	}
+
+	/** Форматирует оценку (поддерживает и десятые 75 -> "7.5", и старые целые 7 -> "7"). */
+	private static String formatScore(int raw) {
+		int s10 = raw <= 10 ? raw * 10 : raw;
+		int whole = s10 / 10;
+		int frac = Math.abs(s10 % 10);
+		return frac == 0 ? String.valueOf(whole) : (whole + "." + frac);
+	}
+
+	private static String trimHud(String s, int max) {
+		if (s == null) return "";
+		String clean = s.replace('\r', ' ').replace('\n', ' ').trim();
+		return clean.length() > max ? clean.substring(0, max - 1) + "…" : clean;
 	}
 
 	private static void applyVerdict(ServerLevel l, boolean teamWon, String mvp, String worst,
@@ -800,9 +825,13 @@ public final class Room6Battle {
 		verdictMvp = mvp != null ? mvp : "";
 		verdictWorst = worst != null && !worst.isEmpty() ? worst : (rosterNames.isEmpty() ? "MC" : rosterNames.get(0));
 
+		String tStr = formatScore(teamScore);
+		String vStr = formatScore(vadimScore);
+		String cleanRoast = trimHud(roast, 210);
+		String cleanComment = trimHud(comment, 220);
+
 		if (teamWon) {
 			teamPts++;
-			verdictComment = (roast != null && !roast.isEmpty()) ? roast : comment;
 			Room6.setBossAndCrowd(VadimBossEntity.POSE_IDLE, CrowdMemberEntity.MOOD_HYPE);
 			Room6Lights.burstStageFx(l, 70, 45);
 			l.sendParticles(ParticleTypes.TOTEM_OF_UNDYING, Room6Arena.CX + 0.5, Room6Arena.FLOOR + 3.5, Room6Arena.CZ + 2.5, 45, 3.5, 1.5, 2.5, 0.2);
@@ -811,7 +840,6 @@ public final class Room6Battle {
 		} else {
 			vadimPts++;
 			failCounts.merge(verdictWorst, 1, Integer::sum);
-			verdictComment = (roast != null && !roast.isEmpty()) ? roast : comment;
 			Room6.setBossAndCrowd(VadimBossEntity.POSE_RAGE, CrowdMemberEntity.MOOD_STILL);
 			Room6Lights.burstStageFx(l, 0, 30);
 			l.sendParticles(new DustParticleOptions(0xDC2626, 1.8f), Room6Arena.VADIM_POS.x, Room6Arena.VADIM_POS.y + 1.5, Room6Arena.VADIM_POS.z, 35, 1.5, 1.0, 1.5, 0.08);
@@ -819,16 +847,23 @@ public final class Room6Battle {
 			Room6.soundAllPublic(l, SoundEvents.VILLAGER_NO, 0.75f);
 		}
 
-		// Печатаем полный судейский разбор в чат всем игрокам в Клубе, чтобы было видно оценки и прожарку целиком!
+		// На карточку ПЕРЕД ЛИЦОМ отправляем и оценку, и прожарку, и анализ судьи в его стиле (3 строки через \n)!
+		String scoreLine = "ОЦЕНКА СУДЬИ: КОМАНДА " + tStr + "/10  vs  ВАДИМ " + vStr + "/10";
+		String topBlock = !cleanRoast.isEmpty() ? cleanRoast : cleanComment;
+		String analysisBlock = (!cleanComment.isEmpty() && !cleanComment.equals(topBlock)) ? cleanComment : "";
+		String combined = scoreLine + "\n" + topBlock + (analysisBlock.isEmpty() ? "" : ("\n" + analysisBlock));
+		verdictComment = combined.length() > 740 ? combined.substring(0, 740) : combined;
+
+		// Печатаем полный судейский разбор в чат всем игрокам в Клубе!
 		String tag = aiJudge ? "[СУДЬЯ · РАУНД " : "[СУДЬЯ (Vosk) · РАУНД ";
 		Component header = Component.literal(tag + roundNum + "/" + MAX_ROUNDS + "] ")
 				.withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD)
-				.append(Component.literal("Команда " + teamScore + "/10 vs Вадим " + vadimScore + "/10 → ")
+				.append(Component.literal("Команда " + tStr + "/10 vs Вадим " + vStr + "/10 → ")
 						.withStyle(ChatFormatting.WHITE))
 				.append(Component.literal(teamWon ? "РАУНД ЗА ВАМИ!" : "ВАДИМ ЗАБРАЛ!")
 						.withStyle(teamWon ? ChatFormatting.AQUA : ChatFormatting.RED, ChatFormatting.BOLD));
 		Component lineComment = (comment != null && !comment.isEmpty())
-				? Component.literal("» Вердикт: ").withStyle(ChatFormatting.YELLOW)
+				? Component.literal("» Анализ судьи: ").withStyle(ChatFormatting.YELLOW)
 						.append(Component.literal(comment).withStyle(ChatFormatting.WHITE))
 				: null;
 		Component lineRoast = (roast != null && !roast.isEmpty() && !roast.equals(comment))

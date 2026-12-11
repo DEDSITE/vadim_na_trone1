@@ -1064,39 +1064,76 @@ public final class Room6BattleClient {
 
 	private static void renderVerdictCard(GuiGraphics g, Font font, int w, int h, boolean matchDefeat) {
 		boolean teamWon = !matchDefeat && verdictWinner == 1;
-		int bw = Math.min(340, w - 80), bh = 114;
-		int bx = (w - bw) / 2 - 14, by = (h - bh) / 2 - 6;
+		boolean matchWon = teamWon && (teamPts >= Room6Battle.WIN_POINTS || (roundNum >= maxRounds && teamPts > vadimPts));
+
+		// Разбираем блоки текста: [0]=оценка, [1]=прожарка/разнос, [2]=анализ судьи
+		String[] parts = verdictComment == null ? new String[0] : verdictComment.split("\n", 3);
+		String scoreLine = parts.length >= 2 ? parts[0].trim() : "";
+		String roastPart = parts.length >= 2 ? parts[1].trim() : (parts.length == 1 ? parts[0].trim() : "");
+		String analysisPart = parts.length >= 3 ? parts[2].trim() : "";
+
+		int bw = Math.min(392, w - 52);
+		int wrapChars = Math.max(38, (bw - 28) / 7);
+		List<String> roastLines = wrapText(roastPart, wrapChars);
+		List<String> analysisLines = wrapText(analysisPart, wrapChars);
+		int rCount = Math.min(4, roastLines.size());
+		int aCount = Math.min(4, analysisLines.size());
+
+		int bh = 58
+				+ (scoreLine.isEmpty() ? 0 : 14)
+				+ (rCount * 11)
+				+ (aCount > 0 ? (18 + aCount * 11) : 0)
+				+ 10;
+		bh = Math.max(114, Math.min(h - 32, bh));
+		int bx = (w - bw) / 2 - 12;
+		int by = (h - bh) / 2 - 4;
 		int border = teamWon ? COL_PLAYER : COL_RED;
 		g.fill(bx - 2, by - 2, bx + bw + 2, by + bh + 2, border);
 		g.fill(bx, by, bx + bw, by + bh, COL_PANEL);
 
 		String title = matchDefeat
 				? "ВАДИМ ЗАБРАЛ БАТТЛ (" + vadimPts + " : " + teamPts + ")"
-				: (teamWon ? "РАУНД ЗА ВАМИ! (+1)" : "ВАДИМ ЗАБРАЛ РАУНД");
-		drawCenteredScaled(g, font, sans(title), bx + bw / 2f, by + 11, 1.30f, teamWon ? COL_ICE : COL_RED);
+				: (matchWon ? "ВАДИМ ПОВЕРЖЕН! ПОБЕДА (" + teamPts + " : " + vadimPts + ")"
+				: (teamWon ? "РАУНД ЗА ВАМИ! (+1)" : "ВАДИМ ЗАБРАЛ РАУНД"));
+		drawCenteredScaled(g, font, sans(title), bx + bw / 2f, by + 10, 1.24f, teamWon ? COL_ICE : COL_RED);
 
 		if (teamWon) {
 			String mvpName = verdictMvp.isEmpty() ? "КОМАНДА" : verdictMvp.toUpperCase();
-			g.fill(bx + 12, by + 31, bx + bw - 12, by + 51, 0xFF0E2B3A);
-			g.fill(bx + 12, by + 31, bx + bw - 12, by + 32, COL_PLAYER);
-			g.fill(bx + 12, by + 50, bx + bw - 12, by + 51, COL_PLAYER);
+			g.fill(bx + 12, by + 29, bx + bw - 12, by + 49, 0xFF0E2B3A);
+			g.fill(bx + 12, by + 29, bx + bw - 12, by + 30, COL_PLAYER);
+			g.fill(bx + 12, by + 48, bx + bw - 12, by + 49, COL_PLAYER);
 			drawCenteredFit(g, font, sans("MVP " + mvpName + " РАЗНЁС ВАДИМА! · СЧЁТ " + teamPts + " : " + vadimPts),
-					bx + bw / 2f, by + 36, bw - 32, 0.96f, COL_GOLD, true);
+					bx + bw / 2f, by + 34, bw - 32, 0.94f, COL_GOLD, true);
 		} else {
-			g.fill(bx + 12, by + 31, bx + bw - 12, by + 51, 0xFF3E1018);
-			g.fill(bx + 12, by + 31, bx + bw - 12, by + 32, COL_RED);
-			g.fill(bx + 12, by + 50, bx + bw - 12, by + 51, COL_RED);
+			g.fill(bx + 12, by + 29, bx + bw - 12, by + 49, 0xFF3E1018);
+			g.fill(bx + 12, by + 29, bx + bw - 12, by + 30, COL_RED);
+			g.fill(bx + 12, by + 48, bx + bw - 12, by + 49, COL_RED);
 			String bad = verdictWorst.isEmpty() ? "Кто-то" : verdictWorst;
 			drawCenteredFit(g, font, sans("ИГРОК " + bad.toUpperCase() + " ОЧ ХУЁВО СДЕЛАЛ!"),
-					bx + bw / 2f, by + 36, bw - 32, 1.05f, 0xFFFFFFFF, true);
+					bx + bw / 2f, by + 34, bw - 32, 1.02f, 0xFFFFFFFF, true);
 		}
 
-		List<String> wrapped = wrapText(verdictComment, 44);
-		float cy = by + 60;
-		for (int i = 0; i < Math.min(3, wrapped.size()); i++) {
-			drawCenteredFit(g, font, mono(wrapped.get(i)), bx + bw / 2f, cy, bw - 24, 0.78f,
-					teamWon ? 0xFFDCE6F8 : 0xFFFFB2B8, true);
-			cy += 13;
+		float cy = by + 55;
+		if (!scoreLine.isEmpty()) {
+			drawCenteredFit(g, font, mono(scoreLine), bx + bw / 2f, cy, bw - 24, 0.78f, COL_GOLD, true);
+			cy += 14;
+		}
+		for (int i = 0; i < rCount; i++) {
+			drawCenteredFit(g, font, mono(roastLines.get(i)), bx + bw / 2f, cy, bw - 24, 0.75f,
+					teamWon ? 0xFF9DF2FF : 0xFFFF9EA6, true);
+			cy += 11;
+		}
+		if (aCount > 0) {
+			int divY = Math.round(cy + 2);
+			g.fill(bx + 20, divY, bx + bw - 20, divY + 1, teamWon ? 0x556EE6FF : 0x55FF4A4A);
+			cy += 6;
+			drawCenteredFit(g, font, sans("АНАЛИЗ СУДЬИ:"), bx + bw / 2f, cy, bw - 24, 0.72f, COL_GOLD, true);
+			cy += 11;
+			for (int i = 0; i < aCount; i++) {
+				drawCenteredFit(g, font, mono(analysisLines.get(i)), bx + bw / 2f, cy, bw - 24, 0.73f,
+						0xFFE8E6F2, true);
+				cy += 11;
+			}
 		}
 	}
 

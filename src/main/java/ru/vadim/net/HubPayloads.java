@@ -391,7 +391,7 @@ public final class HubPayloads {
 					buf.writeVarInt(v.verdictWinner);
 					buf.writeUtf(v.verdictMvp, 48);
 					buf.writeUtf(v.verdictWorst, 48);
-					buf.writeUtf(v.verdictComment, 320);
+					buf.writeUtf(v.verdictComment, 768);
 					buf.writeBoolean(v.judgeOnline);
 				},
 				buf -> new Room6BattleState(
@@ -399,7 +399,7 @@ public final class HubPayloads {
 						buf.readUtf(16), buf.readDouble(), buf.readVarInt(), buf.readVarInt(), buf.readVarInt(),
 						buf.readUtf(48), buf.readBoolean(),
 						buf.readUtf(192), buf.readUtf(640), buf.readUtf(384), buf.readUtf(128), buf.readFloat(),
-						buf.readVarInt(), buf.readUtf(48), buf.readUtf(48), buf.readUtf(320), buf.readBoolean())
+						buf.readVarInt(), buf.readUtf(48), buf.readUtf(48), buf.readUtf(768), buf.readBoolean())
 		);
 		@Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
 	}
