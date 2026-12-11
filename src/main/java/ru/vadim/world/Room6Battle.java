@@ -404,7 +404,7 @@ public final class Room6Battle {
 		failCounts.clear();
 		usedWords.clear();
 		usedBeats.clear();
-		judgeClients.clear();
+		// НЕ очищаем judgeClients на /reset — игроки всё ещё на сервере! Оффлайн-игроки чистятся при DISCONNECT.
 		vadimBubble = null;
 	}
 

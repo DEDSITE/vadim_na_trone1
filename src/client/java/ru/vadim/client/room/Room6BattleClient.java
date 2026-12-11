@@ -377,6 +377,10 @@ public final class Room6BattleClient {
 
 		// Новый раунд: запускаем новый бит И сразу прогреваем микрофон + Vosk (заранее до хода MC!)
 		if (subPhase == Room6Battle.SUB_COUNTIN && (prevSub != Room6Battle.SUB_COUNTIN || roundNum != lastRound)) {
+			// Самовосстановление: если сервер после /reset потерял регистрацию судьи — переотправляем готовность релея!
+			if (!judgeOnline && Room6Judge.isReady()) {
+				Room6Judge.announceToServer();
+			}
 			lastRound = roundNum;
 			FLIES.clear();
 			shownAcc = 0.33f;
